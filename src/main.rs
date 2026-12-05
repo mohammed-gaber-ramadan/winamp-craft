@@ -1,5 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod audio;
+mod stream;
 mod skin;
 mod themes;
 mod presets;
@@ -14,15 +15,19 @@ use std::{path::{Path,PathBuf},time::{Duration,Instant}};
 struct Track { path:Option<PathBuf>,title:String,duration:f32,demo:usize }
 #[derive(Serialize,Deserialize)]
 #[serde(default)]
-struct Settings { volume:f32,balance:f32,bands:[f32;10],preamp:f32,eq_on:bool,shuffle:bool,repeat:bool,scale:f32,eq_visible:bool,pl_visible:bool,theme:usize,close_to_tray:bool,tracks:Vec<Track> }
+struct Settings { volume:f32,balance:f32,bands:[f32;10],preamp:f32,eq_on:bool,shuffle:bool,repeat:bool,scale:f32,eq_visible:bool,pl_visible:bool,theme:usize,close_to_tray:bool,resume_on_launch:bool,current_track:Option<usize>,position:f32,tracks:Vec<Track> }
 impl Default for Settings {
-    fn default()->Self{Self {volume:0.65,balance:0.,bands:[0.;10],preamp:0.,eq_on:true,shuffle:false,repeat:false,scale:2.,eq_visible:true,pl_visible:true,theme:0,close_to_tray:true,tracks:vec![
+    fn default()->Self{Self {volume:0.65,balance:0.,bands:[0.;10],preamp:0.,eq_on:true,shuffle:false,repeat:false,scale:2.,eq_visible:true,pl_visible:true,theme:0,close_to_tray:true,resume_on_launch:false,current_track:None,position:0.,tracks:vec![
         Track{path:None,title:"Winamp Craft - First Light".into(),duration:32.,demo:0},
         Track{path:None,title:"Winamp Craft - Midnight Circuit".into(),duration:32.,demo:1},
         Track{path:None,title:"Winamp Craft - Analog Days".into(),duration:32.,demo:2},
     ]}}
 }
-fn app_dir()->PathBuf{PathBuf::from(env!("CARGO_MANIFEST_DIR"))}
+fn app_dir()->PathBuf{std::env::current_exe().ok().and_then(|p|p.parent().map(Path::to_path_buf)).unwrap_or_else(||PathBuf::from("."))}
+fn settings_path()->PathBuf{
+ let portable=app_dir().join("settings.json");if portable.exists()||app_dir().join("portable.txt").exists(){return portable;}
+ PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Winamp Craft").join("settings.json")
+}
 fn time(secs:f32)->String {let s=secs.max(0.) as u32;format!("{}:{:02}",s/60,s%60)}
 struct Player {
     audio:Audio,settings:Settings,current:Option<usize>,selected:Option<usize>,loaded:bool,
@@ -39,7 +44,7 @@ impl Player {
         let mut visuals=egui::Visuals::dark();visuals.window_corner_radius=egui::CornerRadius::same(8);visuals.panel_fill=BG;
         visuals.selection.bg_fill=Color32::from_rgb(29,66,113);cc.egui_ctx.set_visuals(visuals);
         let verifying=std::env::args().any(|a|a=="--feature-smoke-test");
-        let mut settings:Settings=if screenshot.is_none() && !verifying{std::fs::read(app_dir().join("settings.json")).ok().and_then(|x|serde_json::from_slice(&x).ok()).unwrap_or_default()}else{Settings::default()};
+        let mut settings:Settings=if screenshot.is_none() && !verifying{std::fs::read(settings_path()).or_else(|_|std::fs::read(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("settings.json"))).ok().and_then(|x|serde_json::from_slice(&x).ok()).unwrap_or_default()}else{Settings::default()};
         settings.theme=settings.theme.min(themes::THEMES.len()-1);
         settings.scale=settings.scale.clamp(1.,3.);
         if screenshot.is_some(){
@@ -48,7 +53,10 @@ impl Player {
         }
         let tray=if screenshot.is_none(){match tray::Tray::new(cc.egui_ctx.clone(),verifying){Ok(tray)=>Some(tray),Err(e)=>{let _=std::fs::write(app_dir().join("tray-init-error.txt"),e);None}}}else{None};
         let audio=Audio::new();{let mut s=audio.shared.lock().unwrap();s.volume=settings.volume;s.balance=settings.balance;s.bands=settings.bands;s.preamp=settings.preamp;s.enabled=settings.eq_on;}
-        Self{audio,settings,current:None,selected:Some(0),loaded:false,scroll:0,menu:false,presets:std::env::args().any(|a|a=="--show-presets"),help:false,jump:false,query:String::new(),shade:false,on_top:false,remaining:false,visualizer:0,notice:"L: OPEN MUSIC  |  X: PLAY DEMO".into(),notice_at:Instant::now(),screenshot,frames:0,screenshot_requested:false,last_height:0.,last_scale:0.,last_spectrum:[0.;19],rng:1796392109,error_seen:String::new(),themes_open:std::env::args().any(|a|a=="--show-themes"),tray,quitting:false,hidden:false,verification:if verifying{Some((0,Instant::now(),0.))}else{None}}
+        let current=settings.current_track.filter(|i|*i<settings.tracks.len());
+        let restore=current.filter(|_|screenshot.is_none()&&!verifying);
+        if let Some(i)=restore{let t=&settings.tracks[i];audio.send(Command::Restore(t.path.clone(),t.demo,settings.position.max(0.),settings.resume_on_launch));}
+        Self{audio,settings,current,selected:current.or(Some(0)),loaded:restore.is_some(),scroll:0,menu:false,presets:std::env::args().any(|a|a=="--show-presets"),help:false,jump:false,query:String::new(),shade:false,on_top:false,remaining:false,visualizer:0,notice:"L: OPEN MUSIC  |  X: PLAY DEMO".into(),notice_at:Instant::now(),screenshot,frames:0,screenshot_requested:false,last_height:0.,last_scale:0.,last_spectrum:[0.;19],rng:1796392109,error_seen:String::new(),themes_open:std::env::args().any(|a|a=="--show-themes"),tray,quitting:false,hidden:false,verification:if verifying{Some((0,Instant::now(),0.))}else{None}}
     }
     fn tell(&mut self,s:impl Into<String>){self.notice=s.into();self.notice_at=Instant::now();}
     fn play(&mut self,index:usize) {
@@ -260,6 +268,7 @@ impl Player {
                 ui.separator();
                 if ui.button("Themes (10)...").clicked(){self.themes_open=true;self.menu=false;}
                 if ui.button("Equalizer presets (18)...").clicked(){self.presets=true;self.menu=false;}
+                ui.checkbox(&mut self.settings.resume_on_launch,"Start restored track automatically");
                 ui.checkbox(&mut self.settings.close_to_tray,"Close to notification area (keep playing)");
                 if self.tray.is_none(){ui.small("Notification icon unavailable. Close will exit safely.");}
                 ui.checkbox(&mut self.settings.eq_visible,"Equalizer                         Alt+G");
@@ -344,7 +353,8 @@ impl Player {
         }
     }
     fn save_settings(&self) {
-        if self.screenshot.is_none() && self.verification.is_none(){if let Ok(text)=serde_json::to_string_pretty(&self.settings){let _=std::fs::write(app_dir().join("settings.json"),text);}}
+        if self.screenshot.is_none() && self.verification.is_none(){let mut value=serde_json::to_value(&self.settings).unwrap();value["current_track"]=serde_json::json!(self.current);value["position"]=serde_json::json!(self.audio.state().position);
+            if let Ok(text)=serde_json::to_string_pretty(&value){let path=settings_path();let _=std::fs::create_dir_all(path.parent().unwrap());let temp=path.with_extension("tmp");if std::fs::write(&temp,text).is_ok(){let _=std::fs::rename(&temp,path);}}}
     }
     fn apply_preset(&mut self,index:usize) {
         let preset=&presets::PRESETS[index];self.settings.bands=preset.bands;
@@ -413,6 +423,7 @@ impl Player {
 impl eframe::App for Player {
     fn update(&mut self,ctx:&egui::Context,_frame:&mut eframe::Frame) {
         self.frames+=1;
+        if self.frames%300==0{self.save_settings();}
         let actions:Vec<_>=self.tray.as_ref().map(|tray|tray.events.try_iter().collect()).unwrap_or_default();
         for action in actions {match action {
             tray::Action::Restore=>self.restore(ctx),

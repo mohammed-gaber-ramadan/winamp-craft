@@ -1,5 +1,5 @@
 use std::{path::PathBuf, sync::{Arc,Mutex,mpsc}, thread, time::Duration};
-use windows::{core::PCWSTR, Win32::{Media::MediaFoundation::*, System::Com::*}};
+use windows::{Win32::{Media::MediaFoundation::*, System::Com::*}};
 pub const FREQS: [f32;10] = [60.,170.,310.,600.,1000.,3000.,6000.,12000.,14000.,16000.];
 #[derive(Clone)]
 pub struct State {
@@ -8,7 +8,7 @@ pub struct State {
     pub spectrum: [f32;19], pub waveform: [f32;80], pub rate: u32, pub channels: u16, pub error: Option<String>,
 }
 impl Default for State { fn default()->Self { Self { playing:false,loading:false,finished:false,position:0.,duration:0.,volume:0.65,balance:0.,enabled:true,preamp:0.,bands:[0.;10],spectrum:[0.;19],waveform:[0.;80],rate:44100,channels:2,error:None } } }
-pub enum Command { Load(Option<PathBuf>,usize), Pause, Stop, Seek(f32), Quit }
+pub enum Command { Load(Option<PathBuf>,usize), Restore(Option<PathBuf>,usize,f32,bool), Pause, Stop, Seek(f32), Quit }
 pub struct Audio { pub shared: Arc<Mutex<State>>, tx: mpsc::Sender<Command> }
 impl Audio {
     pub fn new()->Self {
@@ -49,47 +49,11 @@ pub fn demo(index:usize)->Vec<f32> {
         out.extend_from_slice(&[left,right]);
     } out
 }
-pub fn decode(path:&PathBuf)->Result<(Vec<f32>,u32,u16),String> {
-    unsafe {
-        let wide:Vec<u16>=path.to_string_lossy().encode_utf16().chain(Some(0)).collect();
-        let reader=MFCreateSourceReaderFromURL(PCWSTR(wide.as_ptr()),None).map_err(|e|e.to_string())?;
-        let stream=MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
-        reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32,false).map_err(|e|e.to_string())?;
-        reader.SetStreamSelection(stream,true).map_err(|e|e.to_string())?;
-        let media=MFCreateMediaType().map_err(|e|e.to_string())?;
-        media.SetGUID(&MF_MT_MAJOR_TYPE,&MFMediaType_Audio).map_err(|e|e.to_string())?;
-        media.SetGUID(&MF_MT_SUBTYPE,&MFAudioFormat_PCM).map_err(|e|e.to_string())?;
-        media.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE,16).map_err(|e|e.to_string())?;
-        reader.SetCurrentMediaType(stream,None,&media).map_err(|e|e.to_string())?;
-        let format=reader.GetCurrentMediaType(stream).map_err(|e|e.to_string())?;
-        let rate=format.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND).map_err(|e|e.to_string())?;
-        let channels=format.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS).map_err(|e|e.to_string())? as usize;
-        if rate==0 || channels==0 { return Err("Invalid audio format".into()); }
-        let mut out=Vec::new();
-        loop {
-            let mut sample=None; let mut flags=0;
-            reader.ReadSample(stream,0,None,Some(&mut flags),None,Some(&mut sample)).map_err(|e|e.to_string())?;
-            if let Some(sample)=sample {
-                let buffer=sample.ConvertToContiguousBuffer().map_err(|e|e.to_string())?;
-                let mut ptr=std::ptr::null_mut(); let mut len=0;
-                buffer.Lock(&mut ptr,None,Some(&mut len)).map_err(|e|e.to_string())?;
-                let bytes=std::slice::from_raw_parts(ptr,len as usize);
-                out.extend(bytes.chunks_exact(2).map(|b|i16::from_le_bytes([b[0],b[1]]) as f32/32768.));
-                buffer.Unlock().map_err(|e|e.to_string())?;
-            }
-            if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 { break; }
-        }
-        if out.is_empty() { return Err("This file contains no playable audio.".into()); }
-        let frames=out.len()/channels;
-        let dest_frames=(frames as f64*44100./rate as f64) as usize;
-        let mut stereo=Vec::with_capacity(dest_frames*2);
-        for n in 0..dest_frames {
-            let source=n as f64*rate as f64/44100.;
-            let a=(source as usize).min(frames-1); let b=(a+1).min(frames-1); let f=(source-a as f64) as f32;
-            for ch in 0..2 { let c=ch.min(channels-1); stereo.push(out[a*channels+c]*(1.-f)+out[b*channels+c]*f); }
-        }
-        Ok((stereo,rate,channels as u16))
-    }
+/// Capped diagnostic decode; playback uses the bounded streaming reader.
+pub fn decode(path:&PathBuf)->Result<(Vec<f32>,u32,u16),String>{
+ let mut d=crate::stream::Decoder::open(path,0.)?;let mut data=Vec::new();
+ while !d.eof&&data.len()<88200*5{data.extend(d.packet()?);}
+ if data.is_empty(){return Err("No playable audio".into());}Ok((data,44100,2))
 }
 #[repr(C,packed(1))]
 struct WaveFormat { tag:u16, channels:u16, rate:u32, byte_rate:u32, align:u16, bits:u16, extra:u16 }
@@ -132,49 +96,65 @@ fn worker(rx:mpsc::Receiver<Command>, shared:Arc<Mutex<State>>) {
             waveOutPrepareHeader(device,&mut *header,size);
             Block{header,data,queued:false,end:0}
         }).collect();
-        let mut samples=Vec::new(); let mut cursor=0; let mut filters=[Filter::default();10]; let mut was_playing=false;
+
+        let mut source:Option<crate::stream::Stream>=None;let mut location=None;let mut demo_index=0;
+        let mut cursor=0;let mut filters=[Filter::default();10];let mut was_playing=false;
         'outer:loop {
-            while let Ok(cmd)=rx.try_recv() {
-                match cmd {
+            let mut commands:Vec<_>=rx.try_iter().collect();
+            if let Some(last)=commands.iter().rposition(|c|matches!(c,Command::Seek(_))){commands=commands.into_iter().enumerate().filter(|(i,c)|!matches!(c,Command::Seek(_))||*i==last).map(|(_,c)|c).collect();}
+            for cmd in commands {
+                let restore=match &cmd {Command::Load(p,i)=>Some((p.clone(),*i,0.,true)),Command::Restore(p,i,pos,play)=>Some((p.clone(),*i,*pos,*play)),_=>None};
+                if let Some((p,i,pos,play))=restore{
+                    waveOutReset(device);for b in &mut blocks{b.queued=false;}
+                    source.take();location=p;demo_index=i;source=Some(crate::stream::start(location.clone(),i,pos));cursor=(pos*88200.)as usize/2*2;
+                    let mut s=shared.lock().unwrap();s.loading=true;s.playing=play;s.finished=false;s.position=pos;s.duration=0.;s.error=None;filters=[Filter::default();10];
+                    continue;
+                }
+                match cmd{
                     Command::Quit=>break 'outer,
-                    Command::Load(path,index)=>{
-                        waveOutReset(device); for b in &mut blocks { b.queued=false; }
-                        { let mut s=shared.lock().unwrap();s.loading=true;s.playing=false;s.finished=false;s.position=0.;s.error=None; }
-                        let result=if let Some(p)=path { decode(&p) } else { Ok((demo(index),44100,2)) };
-                        let mut s=shared.lock().unwrap();s.loading=false;
-                        match result { Ok((data,rate,channels))=>{ samples=data;cursor=0;s.duration=samples.len() as f32/88200.;s.rate=rate;s.channels=channels;s.playing=true;filters=[Filter::default();10]; },
-                        Err(e)=>{samples.clear();s.duration=0.;s.error=Some(format!("Could not open this track: {e}"));} }
-                        was_playing=false; waveOutRestart(device);
+                    Command::Pause=>{if source.is_some(){let mut s=shared.lock().unwrap();s.playing=!s.playing;s.finished=false;}}
+                    Command::Stop|Command::Seek(_)=>{
+                        let pos=if let Command::Seek(pos)=cmd{pos.max(0.)}else{0.};
+                        if source.is_some(){
+                            waveOutReset(device);for b in &mut blocks{b.queued=false;}
+                            source.take();source=Some(crate::stream::start(location.clone(),demo_index,pos));cursor=(pos*88200.)as usize/2*2;
+                            let mut s=shared.lock().unwrap();s.position=pos;s.loading=true;s.finished=false;if matches!(cmd,Command::Stop){s.playing=false;}s.spectrum=[0.;19];filters=[Filter::default();10];
+                        }
                     }
-                    Command::Pause=>{let mut s=shared.lock().unwrap();s.playing=!s.playing;s.finished=false;}
-                    Command::Stop=>{waveOutReset(device);for b in &mut blocks {b.queued=false;}cursor=0;let mut s=shared.lock().unwrap();s.playing=false;s.finished=false;s.position=0.;s.spectrum=[0.;19];filters=[Filter::default();10];}
-                    Command::Seek(pos)=>{waveOutReset(device);for b in &mut blocks {b.queued=false;}cursor=((pos.max(0.)*44100.) as usize*2).min(samples.len());shared.lock().unwrap().position=cursor as f32/88200.;filters=[Filter::default();10];}
+                    _=>{}
+                }
+            }
+            if let Some(src)=source.as_mut(){
+                while src.pending.len()<8192&&!src.eof{
+                    use crate::stream::Packet;
+                    match src.rx.try_recv(){
+                        Ok(Packet::Info(d))=>shared.lock().unwrap().duration=d,
+                        Ok(Packet::Samples(data))=>{src.pending.extend(data);shared.lock().unwrap().loading=false;},
+                        Ok(Packet::End)=>{src.eof=true;shared.lock().unwrap().loading=false;},
+                        Ok(Packet::Error(e))=>{src.eof=true;let mut s=shared.lock().unwrap();s.error=Some(e);s.playing=false;s.loading=false;},
+                        Err(mpsc::TryRecvError::Disconnected)=>{src.eof=true;break;},Err(_)=>break
+                    }
                 }
             }
             let state=shared.lock().unwrap().clone();
-            if state.playing!=was_playing { if state.playing {waveOutRestart(device);}else{waveOutPause(device);} was_playing=state.playing; }
-            if state.playing && !samples.is_empty() {
-                for (i,filter) in filters.iter_mut().enumerate() {filter.configure(FREQS[i],if state.enabled{state.bands[i]}else{0.},44100.);}
-                for block in &mut blocks {
-                    let done=std::ptr::read_volatile(&block.header.flags)&1 != 0;
-                    if block.queued && done { block.queued=false;shared.lock().unwrap().position=block.end as f32/88200.; }
-                    if !block.queued && cursor<samples.len() {
-                        let count=(samples.len()-cursor).min(2048);
-                        let spec=spectrum(&samples[cursor..cursor+count]);
-                        let preamp=if state.enabled {10f32.powf(state.preamp/20.)}else{1.};
-                        for i in 0..count {
-                            let ch=i%2;let mut x=samples[cursor+i];
-                            if state.enabled {for f in &mut filters {x=f.run(x,ch);}}
-                            let bal=if ch==0 {1.-state.balance.max(0.)}else{1.+state.balance.min(0.)};
-                            block.data[i]=(x*preamp*state.volume*bal*32767.).clamp(-32767.,32767.) as i16;
-                        }
-                        block.header.length=(count*2) as u32;cursor+=count;block.end=cursor;
+            if state.playing!=was_playing{if state.playing{waveOutRestart(device);}else{waveOutPause(device);}was_playing=state.playing;}
+            if state.playing{
+                for(i,f)in filters.iter_mut().enumerate(){f.configure(FREQS[i],if state.enabled{state.bands[i]}else{0.},44100.);}
+                for block in &mut blocks{
+                    let done=std::ptr::read_volatile(&block.header.flags)&1!=0;
+                    if block.queued&&done{block.queued=false;shared.lock().unwrap().position=block.end as f32/88200.;}
+                    if !block.queued{
+                        let Some(src)=source.as_mut()else{continue};
+                        let count=src.pending.len().min(2048)/2*2;if count==0{continue;}
+                        let samples:Vec<f32>=src.pending.drain(..count).collect();
+                        let spec=spectrum(&samples);let preamp=if state.enabled{10f32.powf(state.preamp/20.)}else{1.};
+                        for i in 0..count{let ch=i%2;let mut x=samples[i];if state.enabled{for f in &mut filters{x=f.run(x,ch);}}let bal=if ch==0{1.-state.balance.max(0.)}else{1.+state.balance.min(0.)};block.data[i]=(x*preamp*state.volume*bal*32767.).clamp(-32767.,32767.)as i16;}
+                        block.header.length=(count*2)as u32;cursor+=count;block.end=cursor;
                         let result=waveOutWrite(device,&mut *block.header,size);
-                        if result==0 {block.queued=true;let mut s=shared.lock().unwrap();s.spectrum=spec;for i in 0..80{s.waveform[i]=samples[(block.end-count+(i*count/80/2)*2).min(samples.len()-1)];}}
-                        else {let mut s=shared.lock().unwrap();s.error=Some(format!("Audio output error {result}"));s.playing=false;}
+                        let mut s=shared.lock().unwrap();if result==0{block.queued=true;s.spectrum=spec;for i in 0..80{s.waveform[i]=samples[(i*count/80/2)*2];}}else{s.error=Some(format!("Audio output unavailable ({result}). Check Windows sound settings."));s.playing=false;}
                     }
                 }
-                if cursor>=samples.len() && blocks.iter().all(|b|!b.queued) {let mut s=shared.lock().unwrap();s.playing=false;s.finished=true;s.spectrum=[0.;19];}
+                if source.as_ref().is_some_and(|s|s.eof&&s.pending.is_empty())&&blocks.iter().all(|b|!b.queued){let mut s=shared.lock().unwrap();s.playing=false;s.finished=true;s.spectrum=[0.;19];}
             }
             thread::sleep(Duration::from_millis(3));
         }
