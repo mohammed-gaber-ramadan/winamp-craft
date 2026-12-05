@@ -1,6 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod audio;
 mod stream;
+mod mixer;
 mod library;
 mod media;
 mod skin;
@@ -14,12 +15,15 @@ use serde::{Serialize,Deserialize};
 use std::{path::{Path,PathBuf},time::{Duration,Instant}};
 
 #[derive(Clone,Serialize,Deserialize)]
+struct EqPreset{bands:[f32;10],preamp:f32}
+impl EqPreset{fn valid(&self)->bool{self.bands.iter().all(|v|v.is_finite()&&(-12. ..=12.).contains(v))&&self.preamp.is_finite()&&(-24. ..=12.).contains(&self.preamp)}}
+#[derive(Clone,Serialize,Deserialize)]
 struct Track { path:Option<PathBuf>,title:String,duration:f32,demo:usize }
 #[derive(Serialize,Deserialize)]
 #[serde(default)]
-struct Settings { volume:f32,balance:f32,bands:[f32;10],preamp:f32,eq_on:bool,shuffle:bool,repeat:bool,scale:f32,eq_visible:bool,pl_visible:bool,theme:usize,close_to_tray:bool,resume_on_launch:bool,current_track:Option<usize>,position:f32,output:String,playlists:std::collections::BTreeMap<String,Vec<Track>>,history:Vec<Track>,folders:Vec<PathBuf>,library:Vec<library::Entry>,tracks:Vec<Track> }
+struct Settings { volume:f32,balance:f32,bands:[f32;10],preamp:f32,eq_on:bool,shuffle:bool,repeat:bool,scale:f32,eq_visible:bool,pl_visible:bool,theme:usize,close_to_tray:bool,resume_on_launch:bool,current_track:Option<usize>,position:f32,replay_gain:u8,crossfade:f32,custom_eq:std::collections::BTreeMap<String,EqPreset>,output:String,playlists:std::collections::BTreeMap<String,Vec<Track>>,history:Vec<Track>,folders:Vec<PathBuf>,library:Vec<library::Entry>,tracks:Vec<Track> }
 impl Default for Settings {
-    fn default()->Self{Self {volume:0.65,balance:0.,bands:[0.;10],preamp:0.,eq_on:true,shuffle:false,repeat:false,scale:2.,eq_visible:true,pl_visible:true,theme:0,close_to_tray:true,resume_on_launch:false,current_track:None,position:0.,output:String::new(),playlists:Default::default(),history:Vec::new(),folders:Vec::new(),library:Vec::new(),tracks:vec![
+    fn default()->Self{Self {volume:0.65,balance:0.,bands:[0.;10],preamp:0.,eq_on:true,shuffle:false,repeat:false,scale:2.,eq_visible:true,pl_visible:true,theme:0,close_to_tray:true,resume_on_launch:false,current_track:None,position:0.,replay_gain:0,crossfade:0.,custom_eq:Default::default(),output:String::new(),playlists:Default::default(),history:Vec::new(),folders:Vec::new(),library:Vec::new(),tracks:vec![
         Track{path:None,title:"Winamp Craft - First Light".into(),duration:32.,demo:0},
         Track{path:None,title:"Winamp Craft - Midnight Circuit".into(),duration:32.,demo:1},
         Track{path:None,title:"Winamp Craft - Analog Days".into(),duration:32.,demo:2},
@@ -38,6 +42,7 @@ struct Player {
     on_top:bool,remaining:bool,visualizer:u8,notice:String,notice_at:Instant,
     screenshot:Option<PathBuf>,frames:u32,screenshot_requested:bool,last_height:f32,last_scale:f32,
     last_spectrum:[f32;19],rng:u64,error_seen:String,
+    listening_open:bool,preset_name:String,preset_selected:String,
     media:Option<media::Media>,media_attempted:bool,queue_open:bool,playlist_name:String,drag_track:Option<usize>,history_recorded:bool,
     library_open:bool,library_tab:usize,library_query:String,library_selected:Option<PathBuf>,scan:Option<std::sync::mpsc::Receiver<library::Scan>>,artwork:Option<(PathBuf,egui::TextureHandle)>,
     themes_open:bool,tray:Option<tray::Tray>,quitting:bool,hidden:bool,verification:Option<(u8,Instant,f32)>,
@@ -62,11 +67,11 @@ impl Player {
         let current=settings.current_track.filter(|i|*i<settings.tracks.len());
         let restore=current.filter(|_|screenshot.is_none()&&!verifying);
         if let Some(i)=restore{let t=&settings.tracks[i];audio.send(Command::Restore(t.path.clone(),t.demo,settings.position.max(0.),settings.resume_on_launch));}
-        Self{audio,settings,current,selected:current.or(Some(0)),loaded:restore.is_some(),scroll:0,menu:false,presets:std::env::args().any(|a|a=="--show-presets"),help:false,jump:false,query:String::new(),shade:false,on_top:false,remaining:false,visualizer:0,notice:"L: OPEN MUSIC  |  X: PLAY DEMO".into(),notice_at:Instant::now(),screenshot,frames:0,screenshot_requested:false,last_height:0.,last_scale:0.,last_spectrum:[0.;19],rng:1796392109,error_seen:String::new(),media:None,media_attempted:false,queue_open:false,playlist_name:String::new(),drag_track:None,history_recorded:false,library_open:false,library_tab:0,library_query:String::new(),library_selected:None,scan:None,artwork:None,themes_open:std::env::args().any(|a|a=="--show-themes"),tray,quitting:false,hidden:false,verification:if verifying{Some((0,Instant::now(),0.))}else{None}}
+        Self{audio,settings,current,selected:current.or(Some(0)),loaded:restore.is_some(),scroll:0,menu:false,presets:std::env::args().any(|a|a=="--show-presets"),help:false,jump:false,query:String::new(),shade:false,on_top:false,remaining:false,visualizer:0,notice:"L: OPEN MUSIC  |  X: PLAY DEMO".into(),notice_at:Instant::now(),screenshot,frames:0,screenshot_requested:false,last_height:0.,last_scale:0.,last_spectrum:[0.;19],rng:1796392109,error_seen:String::new(),listening_open:false,preset_name:String::new(),preset_selected:String::new(),media:None,media_attempted:false,queue_open:false,playlist_name:String::new(),drag_track:None,history_recorded:false,library_open:false,library_tab:0,library_query:String::new(),library_selected:None,scan:None,artwork:None,themes_open:std::env::args().any(|a|a=="--show-themes"),tray,quitting:false,hidden:false,verification:if verifying{Some((0,Instant::now(),0.))}else{None}}
     }
     fn tell(&mut self,s:impl Into<String>){self.notice=s.into();self.notice_at=Instant::now();}
     fn play(&mut self,index:usize) {
-        if let Some(t)=self.settings.tracks.get(index){self.audio.send(Command::Load(t.path.clone(),t.demo));self.history_recorded=false;self.current=Some(index);self.selected=Some(index);self.loaded=true;self.error_seen.clear();self.tell("LOADING TRACK...");}
+        if let Some(t)=self.settings.tracks.get(index){self.audio.send(Command::Quality(self.track_gain(index),self.settings.crossfade));self.audio.send(Command::Load(t.path.clone(),t.demo));self.history_recorded=false;self.current=Some(index);self.selected=Some(index);self.loaded=true;self.error_seen.clear();self.tell("LOADING TRACK...");}
     }
     fn play_selected(&mut self) {
         let state=self.audio.state();
@@ -111,6 +116,34 @@ impl Player {
     fn start_scan(&mut self){if self.scan.is_none(){let cache=settings_path().parent().unwrap().join("artwork");self.scan=Some(library::scan(self.settings.folders.clone(),cache));self.tell("SCANNING MUSIC FOLDERS...");}}
     fn open_folder(&mut self){
         if let Some(path)=rfd::FileDialog::new().set_title("Add a music library folder").pick_folder(){if !self.settings.folders.contains(&path){self.settings.folders.push(path);}self.library_open=true;self.start_scan();}
+    }
+    fn track_gain(&self,index:usize)->f32{
+        if self.settings.replay_gain==0{return 1.;}
+        let e=self.settings.tracks.get(index).and_then(|t|t.path.as_ref()).and_then(|p|self.settings.library.iter().find(|e|&e.path==p));
+        let db=e.and_then(|e|if self.settings.replay_gain==2{e.album_gain.or(e.track_gain)}else{e.track_gain}).unwrap_or(0.);
+        10f32.powf(db/20.)
+    }
+    fn prepare_next(&mut self){
+        let next=if self.loaded&&!self.settings.shuffle{self.current.and_then(|c|{let i=if c+1<self.settings.tracks.len(){c+1}else if self.settings.repeat{0}else{return None;};let t=&self.settings.tracks[i];if t.path.as_ref().is_some_and(|p|p.to_string_lossy().contains("://")){return None;}Some(mixer::Next{path:t.path.clone(),demo:t.demo,id:i,gain:self.track_gain(i)})})}else{None};
+        self.audio.send(Command::Prepare(next));
+    }
+    fn listening_dialog(&mut self,ctx:&egui::Context){
+        if !self.listening_open{return;}let mut open=true;
+        egui::Window::new("Listening quality").open(&mut open).default_width(400.).show(ctx,|ui|{
+            ui.label("ReplayGain");ui.horizontal(|ui|{ui.selectable_value(&mut self.settings.replay_gain,0,"Off");ui.selectable_value(&mut self.settings.replay_gain,1,"Track");ui.selectable_value(&mut self.settings.replay_gain,2,"Album");});
+            ui.small("Uses embedded gain tags. Album mode falls back to track gain.");
+            ui.add(egui::Slider::new(&mut self.settings.crossfade,0. ..=10.).text("Crossfade seconds"));
+            ui.small("Set 0 for gapless compatible local tracks. Shuffle uses ordinary transitions.");
+            ui.separator();ui.label("Custom equalizer presets");ui.label("Preset name");ui.text_edit_singleline(&mut self.preset_name);
+            if ui.add_enabled(!self.preset_name.trim().is_empty(),egui::Button::new("Save current EQ")).clicked(){self.settings.custom_eq.insert(self.preset_name.trim().to_owned(),EqPreset{bands:self.settings.bands,preamp:self.settings.preamp});self.save_settings();}
+            let names:Vec<_>=self.settings.custom_eq.keys().cloned().collect();
+            egui::ScrollArea::vertical().max_height(100.).show(ui,|ui|{for name in names{if ui.selectable_label(self.preset_selected==name,&name).clicked(){self.preset_selected=name.clone();let p=&self.settings.custom_eq[&name];self.settings.bands=p.bands;self.settings.preamp=p.preamp;self.settings.eq_on=true;}}});
+            if ui.add_enabled(!self.preset_selected.is_empty()&&!self.preset_name.trim().is_empty(),egui::Button::new("Rename selected")).clicked(){if let Some(p)=self.settings.custom_eq.remove(&self.preset_selected){self.preset_selected=self.preset_name.trim().to_owned();self.settings.custom_eq.insert(self.preset_selected.clone(),p);self.save_settings();}}
+            ui.horizontal(|ui|{
+                if ui.button("Import presets").clicked(){if let Some(path)=rfd::FileDialog::new().add_filter("EQ presets JSON",&["json"]).pick_file(){match std::fs::read(path).ok().and_then(|b|serde_json::from_slice::<std::collections::BTreeMap<String,EqPreset>>(&b).ok()){Some(presets)if presets.iter().all(|(n,p)|!n.trim().is_empty()&&p.valid())=>{self.settings.custom_eq.extend(presets);self.tell("EQ PRESETS IMPORTED");},_=>self.tell("Invalid preset file. Use a Winamp Craft preset export.")}}}
+                if ui.button("Export presets").clicked(){if let Some(path)=rfd::FileDialog::new().set_file_name("Winamp Craft EQ.json").save_file(){match std::fs::write(path,serde_json::to_vec_pretty(&self.settings.custom_eq).unwrap()){Ok(_)=>self.tell("EQ PRESETS EXPORTED"),Err(e)=>self.tell(e.to_string())}}}
+            });
+        });self.listening_open=open;
     }
     fn reorder(&mut self,from:usize,to:usize){
         if from>=self.settings.tracks.len()||to>=self.settings.tracks.len()||from==to{return;}
@@ -345,12 +378,14 @@ impl Player {
     fn dialogs(&mut self,ctx:&egui::Context) {
         self.library_dialog(ctx);
         self.queue_dialog(ctx);
+        self.listening_dialog(ctx);
         if self.menu {
             let mut open=true;
             egui::Window::new("Winamp Craft").id(Id::new("player-menu")).open(&mut open).resizable(false).collapsible(false).default_width(285.).show(ctx,|ui|{
                 if ui.button("Open music filesâ€¦                 L").clicked(){self.open_files();self.menu=false;}
                 if ui.button("Add a music folderâ€¦").clicked(){self.open_folder();self.menu=false;}
                 if ui.button("Save playlistâ€¦               Ctrl+S").clicked(){self.save_playlist();self.menu=false;}
+                if ui.button("Listening quality and custom EQ...").clicked(){self.listening_open=true;self.menu=false;}
                 if ui.button("Queue and saved playlists...").clicked(){self.queue_open=true;self.menu=false;}
                 ui.label("Audio output");
                 let previous=self.settings.output.clone();
@@ -528,7 +563,10 @@ impl eframe::App for Player {
         }}
         if ctx.input(|i|i.viewport().close_requested()) && !self.quitting {self.request_close(ctx);}
 
+        if let Some(index)=self.audio.shared.lock().unwrap().transition.take(){self.current=Some(index);self.selected=Some(index);self.history_recorded=false;}
         let state=self.audio.state();
+        if self.loaded{self.audio.send(Command::Quality(self.current.map(|i|self.track_gain(i)).unwrap_or(1.),self.settings.crossfade));}
+        self.prepare_next();
         if let Some(media)=self.media.as_mut(){media.update(state.playing,self.current.and_then(|i|self.settings.tracks.get(i)).map(|t|t.title.clone()).unwrap_or_else(||"Winamp Craft".into()));}
         if state.playing&&state.position>0.2&&!self.history_recorded{if let Some(t)=self.current.and_then(|i|self.settings.tracks.get(i)){self.settings.history.push(t.clone());if self.settings.history.len()>200{self.settings.history.remove(0);}self.history_recorded=true;}}
         if let Some(error)=&state.error{if self.error_seen!=*error{self.tell(error.clone());self.error_seen=error.clone();self.help=false;}}

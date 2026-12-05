@@ -4,11 +4,11 @@ pub const FREQS: [f32;10] = [60.,170.,310.,600.,1000.,3000.,6000.,12000.,14000.,
 #[derive(Clone)]
 pub struct State {
     pub playing: bool, pub loading: bool, pub finished: bool, pub position: f32, pub duration: f32,
-    pub volume: f32, pub balance: f32, pub enabled: bool, pub preamp: f32, pub bands: [f32;10],
+    pub transition:Option<usize>, pub volume: f32, pub balance: f32, pub enabled: bool, pub preamp: f32, pub bands: [f32;10],
     pub spectrum: [f32;19], pub waveform: [f32;80], pub rate: u32, pub channels: u16, pub error: Option<String>,
 }
-impl Default for State { fn default()->Self { Self { playing:false,loading:false,finished:false,position:0.,duration:0.,volume:0.65,balance:0.,enabled:true,preamp:0.,bands:[0.;10],spectrum:[0.;19],waveform:[0.;80],rate:44100,channels:2,error:None } } }
-pub enum Command { Load(Option<PathBuf>,usize), Restore(Option<PathBuf>,usize,f32,bool), Pause, Stop, Seek(f32), Output(String), Quit }
+impl Default for State { fn default()->Self { Self { playing:false,loading:false,finished:false,position:0.,duration:0.,transition:None,volume:0.65,balance:0.,enabled:true,preamp:0.,bands:[0.;10],spectrum:[0.;19],waveform:[0.;80],rate:44100,channels:2,error:None } } }
+pub enum Command { Load(Option<PathBuf>,usize), Restore(Option<PathBuf>,usize,f32,bool), Pause, Stop, Seek(f32), Output(String), Prepare(Option<crate::mixer::Next>), Quality(f32,f32), Quit }
 pub struct Audio { pub shared: Arc<Mutex<State>>, tx: mpsc::Sender<Command> }
 impl Audio {
     pub fn new()->Self {
@@ -80,7 +80,7 @@ unsafe fn reopen(device:&mut usize,blocks:&mut[Block],format:&WaveFormat,id:u32)
  let size=std::mem::size_of::<Header>()as u32;waveOutReset(*device);for b in blocks.iter_mut(){waveOutUnprepareHeader(*device,&mut*b.header,size);b.queued=false;}waveOutClose(*device);*device=0;
  if waveOutOpen(device,id,format,0,0,0)!=0{return false;}for b in blocks{b.header.flags=0;waveOutPrepareHeader(*device,&mut*b.header,size);}true
 }
-struct Block { header:Box<Header>, data:Vec<i16>, queued:bool, end:usize }
+struct Block { header:Box<Header>, data:Vec<i16>, queued:bool, end:usize,serial:u64 }
 fn spectrum(samples:&[f32])->[f32;19] {
     let mut bins=[0.;19];
     for (i,bin) in bins.iter_mut().enumerate() {
@@ -104,11 +104,11 @@ fn worker(rx:mpsc::Receiver<Command>, shared:Arc<Mutex<State>>) {
             let mut data=vec![0i16;2048];
             let mut header=Box::new(Header{data:data.as_mut_ptr() as *mut u8,length:4096,recorded:0,user:0,flags:0,loops:0,next:std::ptr::null_mut(),reserved:0});
             waveOutPrepareHeader(device,&mut *header,size);
-            Block{header,data,queued:false,end:0}
+            Block{header,data,queued:false,end:0,serial:0}
         }).collect();
 
-        let mut source:Option<crate::stream::Stream>=None;let mut location=None;let mut demo_index=0;
-        let mut cursor=0;let mut filters=[Filter::default();10];let mut was_playing=false;let mut output=String::new();let mut device_check=std::time::Instant::now();
+        let mut source:Option<crate::mixer::Mixer>=None;let mut location=None;let mut demo_index=0;
+        let mut filters=[Filter::default();10];let mut was_playing=false;let mut output=String::new();let mut serial=0u64;let mut gain=1.;let mut crossfade=0.;let mut device_check=std::time::Instant::now();
         'outer:loop {
             let mut commands:Vec<_>=rx.try_iter().collect();
             if let Some(last)=commands.iter().rposition(|c|matches!(c,Command::Seek(_))){commands=commands.into_iter().enumerate().filter(|(i,c)|!matches!(c,Command::Seek(_))||*i==last).map(|(_,c)|c).collect();}
@@ -116,57 +116,49 @@ fn worker(rx:mpsc::Receiver<Command>, shared:Arc<Mutex<State>>) {
                 let restore=match &cmd {Command::Load(p,i)=>Some((p.clone(),*i,0.,true)),Command::Restore(p,i,pos,play)=>Some((p.clone(),*i,*pos,*play)),_=>None};
                 if let Some((p,i,pos,play))=restore{
                     waveOutReset(device);for b in &mut blocks{b.queued=false;}
-                    source.take();location=p;demo_index=i;source=Some(crate::stream::start(location.clone(),i,pos));cursor=(pos*88200.)as usize/2*2;
+                    serial+=1;source.take();location=p;demo_index=i;source=Some(crate::mixer::Mixer::new(location.clone(),i,pos));if let Some(src)=source.as_mut(){src.gain=gain;src.crossfade=crossfade;}
                     let mut s=shared.lock().unwrap();s.loading=true;s.playing=play;s.finished=false;s.position=pos;s.duration=0.;s.error=None;filters=[Filter::default();10];
                     continue;
                 }
                 match cmd{
                     Command::Quit=>break 'outer,
-                    Command::Output(name)=>{let position=shared.lock().unwrap().position;output=name;if !reopen(&mut device,&mut blocks,&format,output_id(&output)){output.clear();let _=reopen(&mut device,&mut blocks,&format,u32::MAX);shared.lock().unwrap().error=Some("Selected output unavailable; using the Windows default output.".into());}if source.is_some(){source.take();source=Some(crate::stream::start(location.clone(),demo_index,position));cursor=(position*88200.)as usize/2*2;}was_playing=false;},
+                    Command::Prepare(next)=>{if let Some(src)=source.as_mut(){src.prepare(next);}},
+                    Command::Quality(g,c)=>{gain=g;crossfade=c;if let Some(src)=source.as_mut(){src.gain=g;src.crossfade=c;}},
+                    Command::Output(name)=>{let position=shared.lock().unwrap().position;output=name;if !reopen(&mut device,&mut blocks,&format,output_id(&output)){output.clear();let _=reopen(&mut device,&mut blocks,&format,u32::MAX);shared.lock().unwrap().error=Some("Selected output unavailable; using the Windows default output.".into());}if source.is_some(){source.take();source=Some(crate::mixer::Mixer::new(location.clone(),demo_index,position));}was_playing=false;},
                     Command::Pause=>{if source.is_some(){let mut s=shared.lock().unwrap();s.playing=!s.playing;s.finished=false;}}
                     Command::Stop|Command::Seek(_)=>{
                         let pos=if let Command::Seek(pos)=cmd{pos.max(0.)}else{0.};
                         if source.is_some(){
                             waveOutReset(device);for b in &mut blocks{b.queued=false;}
-                            source.take();source=Some(crate::stream::start(location.clone(),demo_index,pos));cursor=(pos*88200.)as usize/2*2;
+                            source.take();source=Some(crate::mixer::Mixer::new(location.clone(),demo_index,pos));
                             let mut s=shared.lock().unwrap();s.position=pos;s.loading=true;s.finished=false;if matches!(cmd,Command::Stop){s.playing=false;}s.spectrum=[0.;19];filters=[Filter::default();10];
                         }
                     }
                     _=>{}
                 }
             }
-            if let Some(src)=source.as_mut(){
-                while src.pending.len()<8192&&!src.eof{
-                    use crate::stream::Packet;
-                    match src.rx.try_recv(){
-                        Ok(Packet::Info(d))=>shared.lock().unwrap().duration=d,
-                        Ok(Packet::Samples(data))=>{src.pending.extend(data);shared.lock().unwrap().loading=false;},
-                        Ok(Packet::End)=>{src.eof=true;shared.lock().unwrap().loading=false;},
-                        Ok(Packet::Error(e))=>{src.eof=true;let mut s=shared.lock().unwrap();s.error=Some(e);s.playing=false;s.loading=false;},
-                        Err(mpsc::TryRecvError::Disconnected)=>{src.eof=true;break;},Err(_)=>break
-                    }
-                }
-            }
-            if device_check.elapsed()>Duration::from_secs(1){device_check=std::time::Instant::now();if !output.is_empty()&&!outputs().contains(&output){output.clear();let position=shared.lock().unwrap().position;let ok=reopen(&mut device,&mut blocks,&format,u32::MAX);if source.is_some(){source.take();source=Some(crate::stream::start(location.clone(),demo_index,position));cursor=(position*88200.)as usize/2*2;}let mut state=shared.lock().unwrap();state.error=Some(if ok{"Audio device removed. Switched to the Windows default output.".into()}else{"No audio output is available. Connect speakers or headphones and select an output.".into()});if !ok{state.playing=false;}was_playing=false;}}
+            if let Some(src)=source.as_mut(){src.gain=gain;src.crossfade=crossfade;src.pump();let mut s=shared.lock().unwrap();s.duration=src.duration;s.loading=src.current.pending.is_empty()&&!src.current.eof;if let Some(e)=src.error.take(){s.error=Some(e);if src.current.eof&&src.current.pending.is_empty(){s.playing=false;}}}
+            if device_check.elapsed()>Duration::from_secs(1){device_check=std::time::Instant::now();if !output.is_empty()&&!outputs().contains(&output){output.clear();let position=shared.lock().unwrap().position;let ok=reopen(&mut device,&mut blocks,&format,u32::MAX);if source.is_some(){source.take();source=Some(crate::mixer::Mixer::new(location.clone(),demo_index,position));}let mut state=shared.lock().unwrap();state.error=Some(if ok{"Audio device removed. Switched to the Windows default output.".into()}else{"No audio output is available. Connect speakers or headphones and select an output.".into()});if !ok{state.playing=false;}was_playing=false;}}
             let state=shared.lock().unwrap().clone();
             if state.playing!=was_playing{if state.playing{waveOutRestart(device);}else{waveOutPause(device);}was_playing=state.playing;}
             if state.playing{
                 for(i,f)in filters.iter_mut().enumerate(){f.configure(FREQS[i],if state.enabled{state.bands[i]}else{0.},44100.);}
                 for block in &mut blocks{
                     let done=std::ptr::read_volatile(&block.header.flags)&1!=0;
-                    if block.queued&&done{block.queued=false;shared.lock().unwrap().position=block.end as f32/88200.;}
+                    if block.queued&&done{block.queued=false;if block.serial==serial{shared.lock().unwrap().position=block.end as f32/88200.;}}
                     if !block.queued{
                         let Some(src)=source.as_mut()else{continue};
-                        let count=src.pending.len().min(2048)/2*2;if count==0{continue;}
-                        let samples:Vec<f32>=src.pending.drain(..count).collect();
+                        let samples=src.render(2048);let count=samples.len();if count==0{continue;}
+                        if let Some(next)=src.transition.take(){serial+=1;location=next.path;demo_index=next.demo;gain=next.gain;let mut state=shared.lock().unwrap();state.transition=Some(next.id);state.duration=src.duration;state.position=src.position as f32/44100.;}
+                        let cursor=src.position*2;block.serial=serial;
                         let spec=spectrum(&samples);let preamp=if state.enabled{10f32.powf(state.preamp/20.)}else{1.};
                         for i in 0..count{let ch=i%2;let mut x=samples[i];if state.enabled{for f in &mut filters{x=f.run(x,ch);}}let bal=if ch==0{1.-state.balance.max(0.)}else{1.+state.balance.min(0.)};block.data[i]=(x*preamp*state.volume*bal*32767.).clamp(-32767.,32767.)as i16;}
-                        block.header.length=(count*2)as u32;cursor+=count;block.end=cursor;
+                        block.header.length=(count*2)as u32;block.end=cursor;
                         let result=waveOutWrite(device,&mut *block.header,size);
                         let mut s=shared.lock().unwrap();if result==0{block.queued=true;s.spectrum=spec;for i in 0..80{s.waveform[i]=samples[(i*count/80/2)*2];}}else{s.error=Some(format!("Audio output unavailable ({result}). Check Windows sound settings."));s.playing=false;}
                     }
                 }
-                if source.as_ref().is_some_and(|s|s.eof&&s.pending.is_empty())&&blocks.iter().all(|b|!b.queued){let mut s=shared.lock().unwrap();s.playing=false;s.finished=true;s.spectrum=[0.;19];}
+                if source.as_ref().is_some_and(|s|s.ended())&&blocks.iter().all(|b|!b.queued){let mut s=shared.lock().unwrap();s.playing=false;s.finished=true;s.spectrum=[0.;19];}
             }
             thread::sleep(Duration::from_millis(3));
         }
