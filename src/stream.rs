@@ -1,7 +1,7 @@
 //! Bounded, cancellable Media Foundation decoding. All COM objects stay on their owner thread.
 use std::{path::PathBuf,sync::mpsc,thread};
 use windows::{core::PCWSTR,Win32::{Media::MediaFoundation::*,System::{Com::*,Com::StructuredStorage::*,Variant::*}}};
-pub enum Packet { Info(f32), Samples(Vec<f32>), End, Error(String) }
+pub enum Packet { Status(String), Info(f32), Samples(Vec<f32>), End, Error(String) }
 pub struct Stream { pub rx:mpsc::Receiver<Packet>,pub pending:std::collections::VecDeque<f32>,pub eof:bool }
 pub struct Decoder { reader:IMFSourceReader,pub duration:f32,pub eof:bool,skip:f32 }
 impl Decoder {
@@ -50,9 +50,18 @@ pub fn start(path:Option<PathBuf>,index:usize,position:f32)->Stream{
   if MFStartup(MF_VERSION,MFSTARTUP_FULL).is_err(){let _=tx.send(Packet::Error("Windows decoder initialization failed".into()));if com{CoUninitialize();}return;}
   let result=(||->Result<(),String>{
    if let Some(path)=path{
-    let mut d=Decoder::open(&path,position)?;if tx.send(Packet::Info(d.duration)).is_err(){return Ok(());}
-    let mut count=0;while !d.eof{let packet=d.packet()?;count+=packet.len();for c in packet.chunks(2048){if tx.send(Packet::Samples(c.to_vec())).is_err(){return Ok(());}}}
-    if count==0&&position==0.{return Err("This file contains no playable audio. Try another file.".into());}
+    let radio=path.to_string_lossy().starts_with("http://")||path.to_string_lossy().starts_with("https://");
+    for attempt in 0..=3{
+     if attempt>0{if tx.send(Packet::Status(format!("Reconnecting ({attempt}/3)..."))).is_err(){return Ok(());}for _ in 0..(10u32<<(attempt-1)){thread::sleep(std::time::Duration::from_millis(100));match tx.try_send(Packet::Status(format!("Reconnecting ({attempt}/3)..."))){Err(mpsc::TrySendError::Disconnected(_))=>return Ok(()),_=>{}}}}
+     let result=(||->Result<(),String>{
+      if tx.send(Packet::Status(if radio{"Connecting / buffering..."}else{"Loading audio..."}.into())).is_err(){return Ok(());}
+      let mut d=Decoder::open(&path,position)?;if tx.send(Packet::Info(d.duration)).is_err(){return Ok(());}
+      let mut count=0;while !d.eof{let packet=d.packet()?;count+=packet.len();for c in packet.chunks(2048){if tx.send(Packet::Samples(c.to_vec())).is_err(){return Ok(());}}}
+      if count==0&&position==0.{return Err("This file contains no playable audio. Try another file.".into());}
+      if radio{return Err("Station disconnected or ended. Check the stream URL or use Reconnect.".into());}Ok(())
+     })();
+     match result{Ok(())=>break,Err(e)if !radio||attempt==3=>return Err(e),Err(_)=>{}}
+    }
    }else{
     if tx.send(Packet::Info(32.)).is_err(){return Ok(());}
     let data=crate::audio::demo(index);for c in data[((position*88200.)as usize/2*2).min(data.len())..].chunks(2048){if tx.send(Packet::Samples(c.to_vec())).is_err(){return Ok(());}}
@@ -72,11 +81,11 @@ mod tests{
   let tone:Vec<u8>=(0..rate).flat_map(|n|(((n as f32*std::f32::consts::TAU*440./rate as f32).sin()*8000.)as i16).to_le_bytes()).collect();
   f.seek(SeekFrom::Start(44)).unwrap();f.write_all(&tone).unwrap();f.seek(SeekFrom::End(-(tone.len()as i64))).unwrap();f.write_all(&tone).unwrap();drop(f);
   let start_time=Instant::now();let a=start(Some(path.clone()),0,0.);
-  match a.rx.recv_timeout(Duration::from_secs(10)).unwrap(){Packet::Info(d)=>assert!((d-7200.).abs()<0.1),_=>panic!("Expected duration")}
+  let info=loop{let p=a.rx.recv_timeout(Duration::from_secs(10)).unwrap();if !matches!(p,Packet::Status(_)){break p;}};match info{Packet::Info(d)=>assert!((d-7200.).abs()<0.1),_=>panic!("Expected duration")}
   match a.rx.recv_timeout(Duration::from_secs(5)).unwrap(){Packet::Samples(v)=>{assert!(v.len()<=2048);assert!(v.iter().any(|v|v.abs()>0.1));},_=>panic!("Expected first audio before EOF")}
   assert!(start_time.elapsed()<Duration::from_secs(10));drop(a);
   let near_end=start(Some(path),0,7199.);
-  assert!(matches!(near_end.rx.recv_timeout(Duration::from_secs(5)).unwrap(),Packet::Info(_)));
+  loop{if matches!(near_end.rx.recv_timeout(Duration::from_secs(5)).unwrap(),Packet::Info(_)){break;}}
   let mut count=0;let mut peak=0f32;
   loop{match near_end.rx.recv_timeout(Duration::from_secs(5)).unwrap(){Packet::Samples(v)=>{count+=v.len();for x in v{peak=peak.max(x.abs());}},Packet::End=>break,Packet::Error(e)=>panic!("{e}"),_=>{}}}
   assert!(count>80000&&count<90000,"{count}");assert!(peak>0.1);

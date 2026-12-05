@@ -5,25 +5,25 @@ use std::path::PathBuf;
 pub struct Next{pub path:Option<PathBuf>,pub demo:usize,pub id:usize,pub gain:f32}
 pub struct Mixer{
  pub current:Stream,pub prepared:Option<(Stream,Next,usize,f32)>,pub position:usize,pub duration:f32,pub gain:f32,pub crossfade:f32,
- pub transition:Option<Next>,pub error:Option<String>,
+ pub status:String,pub transition:Option<Next>,pub error:Option<String>,
 }
-fn fill(stream:&mut Stream,duration:&mut f32,error:&mut Option<String>){
+fn fill(stream:&mut Stream,duration:&mut f32,error:&mut Option<String>,status:&mut String){
  while stream.pending.len()<8192&&!stream.eof{
   match stream.rx.try_recv(){
-   Ok(Packet::Info(d))=>*duration=d,Ok(Packet::Samples(v))=>stream.pending.extend(v),
+   Ok(Packet::Status(s))=>*status=s,Ok(Packet::Info(d))=>*duration=d,Ok(Packet::Samples(v))=>{stream.pending.extend(v);*status="Playing".into();},
    Ok(Packet::End)=>stream.eof=true,Ok(Packet::Error(e))=>{*error=Some(e);stream.eof=true;},
    Err(std::sync::mpsc::TryRecvError::Disconnected)=>{stream.eof=true;break;},Err(_)=>break
   }
  }
 }
 impl Mixer{
- pub fn new(path:Option<PathBuf>,demo:usize,position:f32)->Self{Self{current:stream::start(path,demo,position),prepared:None,position:(position*44100.)as usize,duration:0.,gain:1.,crossfade:0.,transition:None,error:None}}
+ pub fn new(path:Option<PathBuf>,demo:usize,position:f32)->Self{Self{current:stream::start(path,demo,position),prepared:None,position:(position*44100.)as usize,duration:0.,gain:1.,crossfade:0.,status:String::new(),transition:None,error:None}}
  pub fn prepare(&mut self,next:Option<Next>){
   if self.prepared.as_ref().map(|(_,n,_,_)|n)==next.as_ref(){return;}self.prepared=next.map(|n|(stream::start(n.path.clone(),n.demo,0.),n,0,0.));
  }
  pub fn pump(&mut self){
-  fill(&mut self.current,&mut self.duration,&mut self.error);
-  if let Some((stream,_,_,duration))=self.prepared.as_mut(){let mut error=None;fill(stream,duration,&mut error);if let Some(e)=error{self.error=Some(format!("Next track: {e}"));self.prepared=None;}}
+  fill(&mut self.current,&mut self.duration,&mut self.error,&mut self.status);
+  if let Some((stream,_,_,duration))=self.prepared.as_mut(){let mut error=None;fill(stream,duration,&mut error,&mut String::new());if let Some(e)=error{self.error=Some(format!("Next track: {e}"));self.prepared=None;}}
  }
  pub fn ended(&self)->bool{self.current.eof&&self.current.pending.is_empty()&&self.prepared.is_none()}
  pub fn render(&mut self,count:usize)->Vec<f32>{
@@ -66,7 +66,7 @@ impl Mixer{
  }
  #[test]fn replay_gain_and_crossfade_mix_frames(){
   fn source(v:f32)->Stream{let(tx,rx)=std::sync::mpsc::channel();drop(tx);Stream{rx,pending:vec![v;8].into(),eof:true}}
-  let mut m=Mixer{current:source(0.5),prepared:Some((source(-0.5),Next{path:None,demo:0,id:1,gain:1.},0,4./44100.)),position:0,duration:4./44100.,gain:0.5,crossfade:4./44100.,transition:None,error:None};
+  let mut m=Mixer{current:source(0.5),prepared:Some((source(-0.5),Next{path:None,demo:0,id:1,gain:1.},0,4./44100.)),position:0,duration:4./44100.,gain:0.5,crossfade:4./44100.,status:String::new(),transition:None,error:None};
   let out=m.render(8);assert!((out[0]-0.25).abs()<0.0001);assert!((out[6]+0.3125).abs()<0.0001);
  }
 }

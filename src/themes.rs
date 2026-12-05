@@ -16,3 +16,10 @@ pub const THEMES: [Theme;10] = [
     Theme{name:"Fusion AMPdeck",description:"Retro blue / gold",panel:rgb(27,37,71),text:rgb(177,193,231),accent:rgb(123,204,255),gold:rgb(241,193,98),display:rgb(6,12,29),metal:rgb(161,176,213)},
 ];
 pub fn theme(index:usize)->Theme { THEMES[index.min(THEMES.len()-1)] }
+
+#[derive(Clone,serde::Serialize,serde::Deserialize)]
+pub struct Palette{pub name:String,pub panel:[u8;3],pub text:[u8;3],pub accent:[u8;3],pub gold:[u8;3],pub display:[u8;3],pub metal:[u8;3]}
+impl Palette{
+ pub fn from_theme(theme:Theme)->Self{Self{name:"My theme".into(),panel:theme.panel.to_array()[..3].try_into().unwrap(),text:theme.text.to_array()[..3].try_into().unwrap(),accent:theme.accent.to_array()[..3].try_into().unwrap(),gold:theme.gold.to_array()[..3].try_into().unwrap(),display:theme.display.to_array()[..3].try_into().unwrap(),metal:theme.metal.to_array()[..3].try_into().unwrap()}}
+ pub fn theme(&self)->Theme{let color=|a:[u8;3]|Color32::from_rgb(a[0],a[1],a[2]);Theme{name:"Custom",description:"Your original palette",panel:color(self.panel),text:color(self.text),accent:color(self.accent),gold:color(self.gold),display:color(self.display),metal:color(self.metal)}}
+}

@@ -21,9 +21,9 @@ impl EqPreset{fn valid(&self)->bool{self.bands.iter().all(|v|v.is_finite()&&(-12
 struct Track { path:Option<PathBuf>,title:String,duration:f32,demo:usize }
 #[derive(Serialize,Deserialize)]
 #[serde(default)]
-struct Settings { volume:f32,balance:f32,bands:[f32;10],preamp:f32,eq_on:bool,shuffle:bool,repeat:bool,scale:f32,eq_visible:bool,pl_visible:bool,theme:usize,close_to_tray:bool,resume_on_launch:bool,current_track:Option<usize>,position:f32,replay_gain:u8,crossfade:f32,custom_eq:std::collections::BTreeMap<String,EqPreset>,output:String,playlists:std::collections::BTreeMap<String,Vec<Track>>,history:Vec<Track>,folders:Vec<PathBuf>,library:Vec<library::Entry>,tracks:Vec<Track> }
+struct Settings { volume:f32,balance:f32,bands:[f32;10],preamp:f32,eq_on:bool,shuffle:bool,repeat:bool,scale:f32,eq_visible:bool,pl_visible:bool,theme:usize,close_to_tray:bool,resume_on_launch:bool,current_track:Option<usize>,position:f32,user_themes:std::collections::BTreeMap<String,themes::Palette>,theme_custom:Option<String>,stations:std::collections::BTreeMap<String,String>,replay_gain:u8,crossfade:f32,custom_eq:std::collections::BTreeMap<String,EqPreset>,output:String,playlists:std::collections::BTreeMap<String,Vec<Track>>,history:Vec<Track>,folders:Vec<PathBuf>,library:Vec<library::Entry>,tracks:Vec<Track> }
 impl Default for Settings {
-    fn default()->Self{Self {volume:0.65,balance:0.,bands:[0.;10],preamp:0.,eq_on:true,shuffle:false,repeat:false,scale:2.,eq_visible:true,pl_visible:true,theme:0,close_to_tray:true,resume_on_launch:false,current_track:None,position:0.,replay_gain:0,crossfade:0.,custom_eq:Default::default(),output:String::new(),playlists:Default::default(),history:Vec::new(),folders:Vec::new(),library:Vec::new(),tracks:vec![
+    fn default()->Self{Self {volume:0.65,balance:0.,bands:[0.;10],preamp:0.,eq_on:true,shuffle:false,repeat:false,scale:2.,eq_visible:true,pl_visible:true,theme:0,close_to_tray:true,resume_on_launch:false,current_track:None,position:0.,user_themes:Default::default(),theme_custom:None,stations:Default::default(),replay_gain:0,crossfade:0.,custom_eq:Default::default(),output:String::new(),playlists:Default::default(),history:Vec::new(),folders:Vec::new(),library:Vec::new(),tracks:vec![
         Track{path:None,title:"Winamp Craft - First Light".into(),duration:32.,demo:0},
         Track{path:None,title:"Winamp Craft - Midnight Circuit".into(),duration:32.,demo:1},
         Track{path:None,title:"Winamp Craft - Analog Days".into(),duration:32.,demo:2},
@@ -34,6 +34,7 @@ fn settings_path()->PathBuf{
  let portable=app_dir().join("settings.json");if portable.exists()||app_dir().join("portable.txt").exists(){return portable;}
  PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Winamp Craft").join("settings.json")
 }
+fn valid_stream(url:&str)->bool{let url=url.trim();(url.starts_with("http://")||url.starts_with("https://"))&&url.split("://").nth(1).is_some_and(|s|!s.is_empty()&&!s.starts_with('/')&&!s.chars().any(char::is_whitespace))}
 fn remap_index(c:usize,from:usize,to:usize)->usize{if c==from{to}else if from<c&&c<=to{c-1}else if to<=c&&c<from{c+1}else{c}}
 fn time(secs:f32)->String {let s=secs.max(0.) as u32;format!("{}:{:02}",s/60,s%60)}
 struct Player {
@@ -42,6 +43,7 @@ struct Player {
     on_top:bool,remaining:bool,visualizer:u8,notice:String,notice_at:Instant,
     screenshot:Option<PathBuf>,frames:u32,screenshot_requested:bool,last_height:f32,last_scale:f32,
     last_spectrum:[f32;19],rng:u64,error_seen:String,
+    theme_editor:bool,theme_preview:bool,theme_draft:themes::Palette,visualizer_open:bool,radio_open:bool,station_name:String,station_url:String,
     listening_open:bool,preset_name:String,preset_selected:String,
     media:Option<media::Media>,media_attempted:bool,queue_open:bool,playlist_name:String,drag_track:Option<usize>,history_recorded:bool,
     library_open:bool,library_tab:usize,library_query:String,library_selected:Option<PathBuf>,scan:Option<std::sync::mpsc::Receiver<library::Scan>>,artwork:Option<(PathBuf,egui::TextureHandle)>,
@@ -65,9 +67,9 @@ impl Player {
         let audio=Audio::new();{let mut s=audio.shared.lock().unwrap();s.volume=settings.volume;s.balance=settings.balance;s.bands=settings.bands;s.preamp=settings.preamp;s.enabled=settings.eq_on;}
         if !settings.output.is_empty(){audio.send(Command::Output(settings.output.clone()));}
         let current=settings.current_track.filter(|i|*i<settings.tracks.len());
-        let restore=current.filter(|_|screenshot.is_none()&&!verifying);
+        let restore=current.filter(|i|screenshot.is_none()&&!verifying&&(settings.resume_on_launch||!settings.tracks[*i].path.as_ref().is_some_and(|p|p.to_string_lossy().contains("://"))));
         if let Some(i)=restore{let t=&settings.tracks[i];audio.send(Command::Restore(t.path.clone(),t.demo,settings.position.max(0.),settings.resume_on_launch));}
-        Self{audio,settings,current,selected:current.or(Some(0)),loaded:restore.is_some(),scroll:0,menu:false,presets:std::env::args().any(|a|a=="--show-presets"),help:false,jump:false,query:String::new(),shade:false,on_top:false,remaining:false,visualizer:0,notice:"L: OPEN MUSIC  |  X: PLAY DEMO".into(),notice_at:Instant::now(),screenshot,frames:0,screenshot_requested:false,last_height:0.,last_scale:0.,last_spectrum:[0.;19],rng:1796392109,error_seen:String::new(),listening_open:false,preset_name:String::new(),preset_selected:String::new(),media:None,media_attempted:false,queue_open:false,playlist_name:String::new(),drag_track:None,history_recorded:false,library_open:false,library_tab:0,library_query:String::new(),library_selected:None,scan:None,artwork:None,themes_open:std::env::args().any(|a|a=="--show-themes"),tray,quitting:false,hidden:false,verification:if verifying{Some((0,Instant::now(),0.))}else{None}}
+        Self{audio,settings,current,selected:current.or(Some(0)),loaded:restore.is_some(),scroll:0,menu:false,presets:std::env::args().any(|a|a=="--show-presets"),help:false,jump:false,query:String::new(),shade:false,on_top:false,remaining:false,visualizer:0,notice:"L: OPEN MUSIC  |  X: PLAY DEMO".into(),notice_at:Instant::now(),screenshot,frames:0,screenshot_requested:false,last_height:0.,last_scale:0.,last_spectrum:[0.;19],rng:1796392109,error_seen:String::new(),theme_editor:false,theme_preview:false,theme_draft:themes::Palette::from_theme(themes::THEMES[0]),visualizer_open:false,radio_open:false,station_name:String::new(),station_url:String::new(),listening_open:false,preset_name:String::new(),preset_selected:String::new(),media:None,media_attempted:false,queue_open:false,playlist_name:String::new(),drag_track:None,history_recorded:false,library_open:false,library_tab:0,library_query:String::new(),library_selected:None,scan:None,artwork:None,themes_open:std::env::args().any(|a|a=="--show-themes"),tray,quitting:false,hidden:false,verification:if verifying{Some((0,Instant::now(),0.))}else{None}}
     }
     fn tell(&mut self,s:impl Into<String>){self.notice=s.into();self.notice_at=Instant::now();}
     fn play(&mut self,index:usize) {
@@ -97,7 +99,7 @@ impl Player {
             if let Ok(text)=std::fs::read_to_string(&path){
                 for line in text.lines(){let line=line.trim().trim_start_matches('\u{feff}');if line.is_empty()||line.starts_with('#')||line.starts_with('['){continue;}
                     let item=if ext=="pls"{if line.to_lowercase().starts_with("file"){line.split_once('=').map(|(_,v)|v).unwrap_or("")}else{continue;}}else{line};
-                    if item.is_empty(){continue;} if item.contains("://"){self.tell("LOCAL PLAYLISTS ONLY; STREAM URL SKIPPED");continue;}
+                    if item.is_empty(){continue;} if valid_stream(item){self.settings.tracks.push(Track{path:Some(PathBuf::from(item)),title:item.into(),duration:0.,demo:0});continue;}if item.contains("://"){self.tell("UNSUPPORTED PLAYLIST URL SKIPPED");continue;}
                     let p=PathBuf::from(item);self.add_path(if p.is_absolute(){p}else{path.parent().unwrap_or(Path::new(".")).join(p)},depth+1);
                 }
             }else{self.tell("COULD NOT READ THIS PLAYLIST");}
@@ -116,6 +118,54 @@ impl Player {
     fn start_scan(&mut self){if self.scan.is_none(){let cache=settings_path().parent().unwrap().join("artwork");self.scan=Some(library::scan(self.settings.folders.clone(),cache));self.tell("SCANNING MUSIC FOLDERS...");}}
     fn open_folder(&mut self){
         if let Some(path)=rfd::FileDialog::new().set_title("Add a music library folder").pick_folder(){if !self.settings.folders.contains(&path){self.settings.folders.push(path);}self.library_open=true;self.start_scan();}
+    }
+    fn active_theme(&self)->themes::Theme{
+        if self.theme_editor&&self.theme_preview{return self.theme_draft.theme();}
+        self.settings.theme_custom.as_ref().and_then(|n|self.settings.user_themes.get(n)).map(|p|p.theme()).unwrap_or_else(||themes::theme(self.settings.theme))
+    }
+    fn creative_dialogs(&mut self,ctx:&egui::Context){
+        if self.theme_editor{
+            let mut open=true;egui::Window::new("Original theme editor").open(&mut open).default_width(370.).show(ctx,|ui|{
+                ui.label("Theme name");ui.text_edit_singleline(&mut self.theme_draft.name);
+                for(label,color)in [("Panel",&mut self.theme_draft.panel),("Text",&mut self.theme_draft.text),("Audio accent",&mut self.theme_draft.accent),("Gold accent",&mut self.theme_draft.gold),("Display",&mut self.theme_draft.display),("Buttons",&mut self.theme_draft.metal)]{ui.horizontal(|ui|{ui.label(label);ui.color_edit_button_srgb(color);});}
+                ui.checkbox(&mut self.theme_preview,"Preview on player");
+                if ui.add_enabled(!self.theme_draft.name.trim().is_empty(),egui::Button::new("Save and apply")).clicked(){let name=self.theme_draft.name.trim().to_owned();self.settings.user_themes.insert(name.clone(),self.theme_draft.clone());self.settings.theme_custom=Some(name);self.theme_preview=false;self.save_settings();}
+                ui.horizontal(|ui|{
+                    if ui.button("Import").clicked(){if let Some(path)=rfd::FileDialog::new().add_filter("Theme JSON",&["json"]).pick_file(){match std::fs::read(path).ok().and_then(|b|serde_json::from_slice::<themes::Palette>(&b).ok()){Some(p)if !p.name.trim().is_empty()=>{self.theme_draft=p;self.theme_preview=true;},_=>self.tell("Invalid theme file.")}}}
+                    if ui.button("Export").clicked(){if let Some(path)=rfd::FileDialog::new().set_file_name("Winamp Craft theme.json").save_file(){match std::fs::write(path,serde_json::to_vec_pretty(&self.theme_draft).unwrap()){Ok(_)=>self.tell("THEME EXPORTED"),Err(e)=>self.tell(e.to_string())}}}
+                    if ui.button("Reset").clicked(){self.theme_draft=themes::Palette::from_theme(themes::theme(self.settings.theme));self.settings.theme_custom=None;self.theme_preview=false;}
+                });
+                ui.separator();ui.label("Saved themes");let names:Vec<_>=self.settings.user_themes.keys().cloned().collect();
+                for name in names{if ui.selectable_label(self.settings.theme_custom.as_ref()==Some(&name),&name).clicked(){self.theme_draft=self.settings.user_themes[&name].clone();self.settings.theme_custom=Some(name);self.theme_preview=false;}}
+            });self.theme_editor=open;
+        }
+        if self.visualizer_open{
+            let mut open=true;let state=self.audio.state();egui::Window::new("Live audio visualizer").open(&mut open).default_width(440.).show(ctx,|ui|{
+                ui.horizontal(|ui|{ui.selectable_value(&mut self.visualizer,0,"Spectrum");ui.selectable_value(&mut self.visualizer,1,"Waveform");ui.selectable_value(&mut self.visualizer,3,"Orbit");});
+                let(rect,_)=ui.allocate_exact_size(Vec2::new(ui.available_width(),190.),Sense::hover());let p=ui.painter();let theme=self.active_theme();p.rect_filled(rect,8.,theme.display);
+                if self.visualizer==0{for(i,v)in state.spectrum.iter().enumerate(){let width=rect.width()/19.;let height=if state.playing{v*rect.height()*0.9}else{1.};p.rect_filled(egui::Rect::from_min_size(egui::pos2(rect.left()+i as f32*width+2.,rect.bottom()-height),Vec2::new(width-4.,height)),2.,theme.accent);}}
+                else if self.visualizer==3{for(i,v)in state.waveform.iter().enumerate(){let angle=i as f32/80.*std::f32::consts::TAU;let radius=50.+if state.playing{v.abs()*150.}else{0.};p.circle_filled(rect.center()+Vec2::angled(angle)*radius,2.5,theme.gold);}}
+                else{for i in 0..79{let point=|n:usize|egui::pos2(rect.left()+n as f32/79.*rect.width(),rect.center().y-if state.playing{state.waveform[n]*rect.height()*0.9}else{0.});p.line_segment([point(i),point(i+1)],egui::Stroke::new(2_f32,theme.accent));}}
+            });self.visualizer_open=open;
+        }
+        if self.radio_open{
+            let mut open=true;egui::Window::new("Internet radio").open(&mut open).default_width(410.).show(ctx,|ui|{
+                ui.label("Station name");ui.text_edit_singleline(&mut self.station_name);ui.label("HTTP or HTTPS audio stream URL");ui.text_edit_singleline(&mut self.station_url);
+                ui.small("Direct audio streams supported by Windows codecs. Local music works offline.");
+                ui.horizontal(|ui|{
+                    if ui.button("Play stream").clicked(){self.play_station();}
+                    if ui.button("Save favorite").clicked(){if valid_stream(&self.station_url)&&!self.station_name.trim().is_empty(){self.settings.stations.insert(self.station_name.trim().into(),self.station_url.trim().into());self.save_settings();}else{self.tell("Enter a name and a valid HTTP(S) stream URL.");}}
+                });
+                let stations=self.settings.stations.clone();for(name,url)in stations{ui.horizontal(|ui|{if ui.button(&name).clicked(){self.station_name=name.clone();self.station_url=url;self.play_station();}if ui.small_button("Remove").clicked(){self.settings.stations.remove(&name);}});}
+                let state=self.audio.state();ui.separator();ui.label(if let Some(e)=state.error{e}else if state.loading||state.playing{state.status}else{"Stopped / paused".into()});
+                if ui.button("Reconnect").clicked(){self.play_station();}
+            });self.radio_open=open;
+        }
+    }
+    fn play_station(&mut self){
+        if !valid_stream(&self.station_url){self.tell("Enter a valid HTTP(S) audio stream URL.");return;}
+        let url=PathBuf::from(self.station_url.trim());let title=if self.station_name.trim().is_empty(){self.station_url.trim().to_owned()}else{self.station_name.trim().to_owned()};
+        let i=self.settings.tracks.iter().position(|t|t.path.as_ref()==Some(&url)).unwrap_or_else(||{self.settings.tracks.push(Track{path:Some(url),title,duration:0.,demo:0});self.settings.tracks.len()-1});self.play(i);
     }
     fn track_gain(&self,index:usize)->f32{
         if self.settings.replay_gain==0{return 1.;}
@@ -379,12 +429,16 @@ impl Player {
         self.library_dialog(ctx);
         self.queue_dialog(ctx);
         self.listening_dialog(ctx);
+        self.creative_dialogs(ctx);
         if self.menu {
             let mut open=true;
             egui::Window::new("Winamp Craft").id(Id::new("player-menu")).open(&mut open).resizable(false).collapsible(false).default_width(285.).show(ctx,|ui|{
                 if ui.button("Open music filesâ€¦                 L").clicked(){self.open_files();self.menu=false;}
                 if ui.button("Add a music folderâ€¦").clicked(){self.open_folder();self.menu=false;}
                 if ui.button("Save playlistâ€¦               Ctrl+S").clicked(){self.save_playlist();self.menu=false;}
+                if ui.button("Visualizer...").clicked(){self.visualizer_open=true;self.menu=false;}
+                if ui.button("Theme editor...").clicked(){self.theme_draft=themes::Palette::from_theme(self.active_theme());self.theme_editor=true;self.menu=false;}
+                if ui.button("Internet radio...").clicked(){self.radio_open=true;self.menu=false;}
                 if ui.button("Listening quality and custom EQ...").clicked(){self.listening_open=true;self.menu=false;}
                 if ui.button("Queue and saved playlists...").clicked(){self.queue_open=true;self.menu=false;}
                 ui.label("Audio output");
@@ -447,7 +501,7 @@ impl Player {
                             ui.painter().line_segment([rect.min+Vec2::new(7.,10.),rect.min+Vec2::new(43.,10.)],egui::Stroke::new(2_f32,theme.accent));
                             ui.painter().rect_filled(egui::Rect::from_min_size(rect.min+Vec2::new(6.,20.),Vec2::new(27.,5.)),1.,theme.metal);
                             ui.vertical(|ui|{
-                                if ui.selectable_label(self.settings.theme==i,theme.name).clicked(){self.settings.theme=i;self.tell(format!("THEME: {}",theme.name));self.save_settings();}
+                                if ui.selectable_label(self.settings.theme==i,theme.name).clicked(){self.settings.theme=i;self.settings.theme_custom=None;self.tell(format!("THEME: {}",theme.name));self.save_settings();}
                                 ui.small(theme.description);
                             });
                         });
@@ -577,9 +631,9 @@ impl eframe::App for Player {
         if height!=self.last_height||self.settings.scale!=self.last_scale {
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(275.,height)*self.settings.scale));self.last_height=height;self.last_scale=self.settings.scale;
         }
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(themes::theme(self.settings.theme).panel)).show(ctx,|ui|{
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(self.active_theme().panel)).show(ctx,|ui|{
             ui.set_min_size(Vec2::new(275.,height)*self.settings.scale);
-            let s=Skin::new(ui,self.settings.scale,self.settings.theme);
+            let mut s=Skin::new(ui,self.settings.scale,self.settings.theme);s.theme=self.active_theme();
             let root=ui.interact(s.rect(0.,0.,275.,height),Id::new("background"),Sense::click());
             if root.secondary_clicked(){self.menu=!self.menu;}
             self.main_panel(ui,&s,&state,ctx);
@@ -656,6 +710,11 @@ fn main()->eframe::Result<()>{
 #[cfg(test)]
 mod settings_tests {
     use super::*;
+    #[test]fn imported_preferences_validate_and_roundtrip(){
+        assert!(valid_stream("https://radio.example.org/live"));assert!(!valid_stream("file:///music.wav"));assert!(!valid_stream("https://"));assert!(!valid_stream("https://bad host"));
+        assert!(!EqPreset{bands:[50.;10],preamp:0.}.valid());
+        let palette=themes::Palette::from_theme(themes::THEMES[3]);let restored:themes::Palette=serde_json::from_str(&serde_json::to_string(&palette).unwrap()).unwrap();assert_eq!(palette.panel,restored.panel);
+    }
     #[test]fn queue_reorder_preserves_current_track_identity(){
         assert_eq!(remap_index(2,0,3),1);assert_eq!(remap_index(0,0,3),3);assert_eq!(remap_index(1,3,0),2);assert_eq!(remap_index(3,3,0),0);
         let mut settings=Settings::default();settings.playlists.insert("Album".into(),settings.tracks.clone());settings.history.push(settings.tracks[0].clone());

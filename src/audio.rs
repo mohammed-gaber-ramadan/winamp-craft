@@ -4,10 +4,10 @@ pub const FREQS: [f32;10] = [60.,170.,310.,600.,1000.,3000.,6000.,12000.,14000.,
 #[derive(Clone)]
 pub struct State {
     pub playing: bool, pub loading: bool, pub finished: bool, pub position: f32, pub duration: f32,
-    pub transition:Option<usize>, pub volume: f32, pub balance: f32, pub enabled: bool, pub preamp: f32, pub bands: [f32;10],
+    pub status:String,pub transition:Option<usize>, pub volume: f32, pub balance: f32, pub enabled: bool, pub preamp: f32, pub bands: [f32;10],
     pub spectrum: [f32;19], pub waveform: [f32;80], pub rate: u32, pub channels: u16, pub error: Option<String>,
 }
-impl Default for State { fn default()->Self { Self { playing:false,loading:false,finished:false,position:0.,duration:0.,transition:None,volume:0.65,balance:0.,enabled:true,preamp:0.,bands:[0.;10],spectrum:[0.;19],waveform:[0.;80],rate:44100,channels:2,error:None } } }
+impl Default for State { fn default()->Self { Self { playing:false,loading:false,finished:false,position:0.,duration:0.,status:String::new(),transition:None,volume:0.65,balance:0.,enabled:true,preamp:0.,bands:[0.;10],spectrum:[0.;19],waveform:[0.;80],rate:44100,channels:2,error:None } } }
 pub enum Command { Load(Option<PathBuf>,usize), Restore(Option<PathBuf>,usize,f32,bool), Pause, Stop, Seek(f32), Output(String), Prepare(Option<crate::mixer::Next>), Quality(f32,f32), Quit }
 pub struct Audio { pub shared: Arc<Mutex<State>>, tx: mpsc::Sender<Command> }
 impl Audio {
@@ -137,7 +137,7 @@ fn worker(rx:mpsc::Receiver<Command>, shared:Arc<Mutex<State>>) {
                     _=>{}
                 }
             }
-            if let Some(src)=source.as_mut(){src.gain=gain;src.crossfade=crossfade;src.pump();let mut s=shared.lock().unwrap();s.duration=src.duration;s.loading=src.current.pending.is_empty()&&!src.current.eof;if let Some(e)=src.error.take(){s.error=Some(e);if src.current.eof&&src.current.pending.is_empty(){s.playing=false;}}}
+            if let Some(src)=source.as_mut(){src.gain=gain;src.crossfade=crossfade;src.pump();let mut s=shared.lock().unwrap();s.status=src.status.clone();s.duration=src.duration;s.loading=src.current.pending.is_empty()&&!src.current.eof;if let Some(e)=src.error.take(){s.error=Some(e);if src.current.eof&&src.current.pending.is_empty(){s.playing=false;}}}
             if device_check.elapsed()>Duration::from_secs(1){device_check=std::time::Instant::now();if !output.is_empty()&&!outputs().contains(&output){output.clear();let position=shared.lock().unwrap().position;let ok=reopen(&mut device,&mut blocks,&format,u32::MAX);if source.is_some(){source.take();source=Some(crate::mixer::Mixer::new(location.clone(),demo_index,position));}let mut state=shared.lock().unwrap();state.error=Some(if ok{"Audio device removed. Switched to the Windows default output.".into()}else{"No audio output is available. Connect speakers or headphones and select an output.".into()});if !ok{state.playing=false;}was_playing=false;}}
             let state=shared.lock().unwrap().clone();
             if state.playing!=was_playing{if state.playing{waveOutRestart(device);}else{waveOutPause(device);}was_playing=state.playing;}
