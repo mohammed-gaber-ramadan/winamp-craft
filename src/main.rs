@@ -310,6 +310,15 @@ impl Player {
             match std::fs::write(path,text){Ok(_)=>self.tell(if demos>0{"SAVED LOCAL FILES; BUILT-IN DEMOS STAY IN APP"}else{"PLAYLIST SAVED"}),Err(e)=>self.tell(format!("SAVE FAILED: {e}"))}
         }
     }
+    fn clear_playlist(&mut self) {
+        self.audio.send(Command::Unload);
+        self.loaded=false;self.current=None;self.selected=None;
+        self.scroll=0;self.drag_track=None;self.history_recorded=false;
+        self.settings.tracks.clear();self.settings.current_track=None;self.settings.position=0.;
+        self.error_seen.clear();self.last_spectrum=[0.;19];
+        self.tell("PLAYLIST CLEARED - ADD MUSIC");
+        self.save_settings();
+    }
     fn remove(&mut self) {
         if let Some(i)=self.selected {if i<self.settings.tracks.len(){
             if self.current==Some(i){self.audio.send(Command::Stop);self.loaded=false;self.current=None;}
@@ -460,7 +469,7 @@ impl Player {
         if s.button(ui,"add",12.,y+97.,25.,13.,"ADD",false,"Add music - L").clicked(){self.open_files();}
         if s.button(ui,"remove",39.,y+97.,25.,13.,"REM",false,"Remove selected track - Delete").clicked(){self.remove();}
         if s.button(ui,"select",66.,y+97.,25.,13.,"SEL",false,"Find a track - J").clicked(){self.jump=true;self.query.clear();}
-        if s.button(ui,"misc",93.,y+97.,29.,13.,"MISC",false,"Playlist options").clicked(){self.menu=true;}
+        if s.button(ui,"clear",93.,y+97.,29.,13.,"CLEAR",false,"Clear the entire playlist and stop playback (keeps music files)").clicked(){self.clear_playlist();}
         for (j,kind) in [Icon::Previous,Icon::Play,Icon::Pause,Icon::Stop,Icon::Next].into_iter().enumerate(){
             if s.compact_transport(ui,&format!("pl-transport{j}"),126.+j as f32*16.,y+97.,kind,["Previous","Play","Pause","Stop","Next"][j]).clicked(){
                 match j {0=>self.next(-1,false),1=>self.play_selected(),2=>self.audio.send(Command::Pause),3=>self.audio.send(Command::Stop),_=>self.next(1,false)}
@@ -505,7 +514,7 @@ impl Player {
                 if text::button(ui,"Sort playlist Aâ€“Z").clicked(){self.audio.send(Command::Stop);self.loaded=false;self.current=None;self.settings.tracks.sort_by_key(|t|t.title.to_lowercase());self.selected=Some(0);self.tell("PLAYLIST SORTED");self.menu=false;}
                 if text::button(ui,"Move selected track up").clicked(){self.move_selected(-1);}
                 if text::button(ui,"Move selected track down").clicked(){self.move_selected(1);}
-                if text::button(ui,"Clear playlist").clicked(){self.audio.send(Command::Stop);self.loaded=false;self.current=None;self.selected=None;self.settings.tracks.clear();self.menu=false;}
+                if text::button(ui,"Clear playlist").clicked(){self.clear_playlist();self.menu=false;}
                 if text::button(ui,"Restore original demo tunes").clicked(){for t in Settings::default().tracks{if !self.settings.tracks.iter().any(|x|x.path.is_none()&&x.demo==t.demo){self.settings.tracks.push(t);}}self.tell("ORIGINAL DEMO TUNES ADDED");self.menu=false;}
                 ui.separator();if text::button(ui,"Keyboard shortcuts & about").clicked(){self.help=true;self.menu=false;}
                 if text::button(ui,"Exit Winamp Craft").clicked(){self.exit(ctx);}
@@ -581,7 +590,7 @@ impl Player {
         if self.screenshot.is_some()||self.verification.is_some()||self.storage_error.is_some(){return;}
         let result=(||->Result<(),String>{
             let mut value=serde_json::to_value(&self.settings).map_err(|e|e.to_string())?;
-            value["schema_version"]=serde_json::json!(2);value["current_track"]=serde_json::json!(self.current);value["position"]=serde_json::json!(self.audio.state().position);
+            value["schema_version"]=serde_json::json!(2);value["current_track"]=serde_json::json!(self.current);value["position"]=serde_json::json!(if self.current.is_some(){self.audio.state().position}else{0.});
             let path=settings_path();std::fs::create_dir_all(path.parent().unwrap()).map_err(|e|e.to_string())?;
             let temp=path.with_extension("tmp");std::fs::write(&temp,serde_json::to_vec_pretty(&value).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
             std::fs::rename(&temp,&path).map_err(|e|format!("Cannot save {}: {e}",path.display()))?;Ok(())
@@ -668,7 +677,7 @@ impl eframe::App for Player {
         }}
         if ctx.input(|i|i.viewport().close_requested()) && !self.quitting {self.request_close(ctx);}
 
-        if let Some(index)=self.audio.shared.lock().unwrap().transition.take(){self.current=Some(index);self.selected=Some(index);self.history_recorded=false;}
+        if let Some(index)=self.audio.shared.lock().unwrap().transition.take().filter(|i|self.loaded&&*i<self.settings.tracks.len()){self.current=Some(index);self.selected=Some(index);self.history_recorded=false;}
         {let mut audio=self.audio.shared.lock().unwrap();audio.enabled=self.settings.eq_on;audio.bands=self.settings.bands;audio.preamp=self.settings.preamp;}
         let state=self.audio.state();
         if self.loaded{self.audio.send(Command::Quality(self.current.map(|i|self.track_gain(i)).unwrap_or(1.),self.settings.crossfade));}

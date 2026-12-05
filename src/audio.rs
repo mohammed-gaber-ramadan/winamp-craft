@@ -8,7 +8,7 @@ pub struct State {
     pub spectrum: [f32;19], pub waveform: [f32;80], pub rate: u32, pub channels: u16, pub error: Option<String>,
 }
 impl Default for State { fn default()->Self { Self { playing:false,loading:false,finished:false,position:0.,duration:0.,status:String::new(),transition:None,volume:0.65,balance:0.,enabled:true,preamp:0.,bands:[0.;10],spectrum:[0.;19],waveform:[0.;80],rate:44100,channels:2,error:None } } }
-pub enum Command { Load(Option<PathBuf>,usize), Restore(Option<PathBuf>,usize,f32,bool), Pause, Stop, Seek(f32), Output(String), Prepare(Option<crate::mixer::Next>), Quality(f32,f32), Quit }
+pub enum Command { Load(Option<PathBuf>,usize), Restore(Option<PathBuf>,usize,f32,bool), Pause, Stop, Unload, Seek(f32), Output(String), Prepare(Option<crate::mixer::Next>), Quality(f32,f32), Quit }
 pub struct Audio { pub shared: Arc<Mutex<State>>, tx: mpsc::Sender<Command> }
 impl Audio {
     pub fn new()->Self {
@@ -122,6 +122,13 @@ fn worker(rx:mpsc::Receiver<Command>, shared:Arc<Mutex<State>>) {
                 }
                 match cmd{
                     Command::Quit=>break 'outer,
+                    Command::Unload=>{
+                        waveOutReset(device);for b in &mut blocks{b.queued=false;}
+                        serial+=1;source.take();location=None;filters=[Filter::default();10];
+                        let mut s=shared.lock().unwrap();
+                        s.playing=false;s.loading=false;s.finished=false;s.position=0.;s.duration=0.;
+                        s.status.clear();s.transition=None;s.error=None;s.spectrum=[0.;19];s.waveform=[0.;80];
+                    },
                     Command::Prepare(next)=>{if let Some(src)=source.as_mut(){src.prepare(next);}},
                     Command::Quality(g,c)=>{gain=g;crossfade=c;if let Some(src)=source.as_mut(){src.gain=g;src.crossfade=c;}},
                     Command::Output(name)=>{let position=shared.lock().unwrap().position;output=name;if !reopen(&mut device,&mut blocks,&format,output_id(&output)){output.clear();let _=reopen(&mut device,&mut blocks,&format,u32::MAX);shared.lock().unwrap().error=Some("Selected output unavailable; using the Windows default output.".into());}if source.is_some(){source.take();source=Some(crate::mixer::Mixer::new(location.clone(),demo_index,position));}was_playing=false;},
