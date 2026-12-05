@@ -142,10 +142,31 @@ impl Player {
             self.pending_metadata.push(path);
         }else{self.tell("CHOOSE AN AUDIO FILE OR M3U PLAYLIST");}
     }
-    fn open_files(&mut self) {
-        if let Some(paths)=rfd::FileDialog::new().set_title("Add music to Winamp Craft").add_filter("Music and playlists",&["mp3","wav","flac","m4a","aac","wma","aiff","ogg","m3u","m3u8","pls"]).pick_files(){
-            let start=self.settings.tracks.len();for path in paths {self.add_path(path,0);}
-            if self.settings.tracks.len()>start {self.selected=Some(start);self.scroll=start.saturating_sub(5);self.tell("ADDED MUSIC - DOUBLE-CLICK TO PLAY");}
+    fn open_files(&mut self) { self.choose_files(true); }
+    fn choose_files(&mut self,replace:bool) {
+        let title=if replace{"Open music in Winamp Craft"}else{"Add music to Winamp Craft"};
+        if let Some(paths)=rfd::FileDialog::new().set_title(title).add_filter("Music and playlists",&["mp3","wav","flac","m4a","aac","wma","aiff","aif","ogg","m3u","m3u8","pls"]).pick_files(){
+            self.import_files(paths,replace);
+        }
+    }
+    fn import_files(&mut self,paths:Vec<PathBuf>,replace:bool) {
+        // Stage the import so cancellation or an empty playlist keeps the current queue.
+        let previous=if replace{Some(std::mem::take(&mut self.settings.tracks))}else{None};
+        let start=self.settings.tracks.len();for path in paths {self.add_path(path,0);}
+        if self.settings.tracks.len()==start {
+            if let Some(previous)=previous{self.settings.tracks=previous;}
+            return;
+        }
+        if replace {
+            self.audio.send(Command::Unload);
+            self.loaded=false;self.current=None;self.selected=Some(0);
+            self.scroll=0;self.drag_track=None;self.history_recorded=false;
+            self.settings.current_track=None;self.settings.position=0.;
+            self.error_seen.clear();self.last_spectrum=[0.;19];
+            self.play(0);
+        }else{
+            self.selected=Some(start);self.scroll=start.saturating_sub(5);
+            self.tell("ADDED MUSIC - DOUBLE-CLICK TO PLAY");
         }
     }
     fn start_scan(&mut self){if self.scan.is_none(){let cache=settings_path().parent().unwrap().join("artwork");self.scan=Some(library::scan(self.settings.folders.clone(),cache));self.tell("SCANNING MUSIC FOLDERS...");}else{self.rescan_requested=true;}}
@@ -466,7 +487,7 @@ impl Player {
         let status=if self.notice_at.elapsed().as_secs()<8{self.notice.clone()}else{"WINAMP CRAFT".into()};
         let st=Skin{p:s.p.with_clip_rect(s.rect(12.,y+85.,133.,8.)),origin:s.origin,scale:s.scale,theme:s.theme};
         st.text(12.,y+87.,&status,LIGHT,0.65);
-        if s.button(ui,"add",12.,y+97.,25.,13.,"ADD",false,"Add music - L").clicked(){self.open_files();}
+        if s.button(ui,"add",12.,y+97.,25.,13.,"ADD",false,"Add music to the current playlist").clicked(){self.choose_files(false);}
         if s.button(ui,"remove",39.,y+97.,25.,13.,"REM",false,"Remove selected track - Delete").clicked(){self.remove();}
         if s.button(ui,"select",66.,y+97.,25.,13.,"SEL",false,"Find a track - J").clicked(){self.jump=true;self.query.clear();}
         if s.button(ui,"clear",93.,y+97.,29.,13.,"CLEAR",false,"Clear the entire playlist and stop playback (keeps music files)").clicked(){self.clear_playlist();}
