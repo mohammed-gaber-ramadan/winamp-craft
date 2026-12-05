@@ -1,6 +1,16 @@
 # Verification and remaining acceptance work
 
-Baseline: local main ace9111 (Publish Winamp Craft source). The worktree was clean before creating feature/winamp-craft-roadmap from local main. Main remains unchanged. No merge, tag or release publication was performed.
+Roadmap baseline: local main ace9111 (Publish Winamp Craft source). The worktree was clean before creating feature/winamp-craft-roadmap from local main. That initial roadmap delivery left main unchanged. The subsequent Arabic-label fix was prepared on fix/arabic-song-labels from the current roadmap application; the owner explicitly requested merging the fixed application to local main. No remote tag or release publication was performed.
+
+## Arabic-label fix verification (2026-12-05)
+
+- Shared Windows GDI shaping renders joined Arabic and bidirectional mixed Arabic/English song labels. Segoe UI is loaded from the local Windows installation, without redistributing the font.
+- Player/marquee, numbered playlist rows, library, saved playlist names, history, search and title/path tooltips share the display renderer. Stored Unicode, file paths and search matching are unchanged.
+- Native shaping regression covers vowel marks, mixed text, Arabic digits, ampersands, joining and texture reuse. Fresh offline suite: 14 passed, 0 failed, 1 existing network test ignored.
+- Release Arabic fixtures in target/arabic-player.png, target/arabic-library.png, target/arabic-queue.png and target/arabic-search.png were regenerated and visually inspected. Joined letters appear without missing-glyph boxes; the main playlist keeps its numbering and durations in separate columns.
+- The audio smoke check exposed a fixed-delay startup assumption while build checks were running. An isolated rerun passed; the diagnostic now waits for real output progress within its existing ten-second deadline, with failure state details.
+- Saved settings SHA256 before verification: 33BCF96CF4D30D2B0A7DDDC7C2E61550AAFCFAC82609CE2A85BE378F1BD80987. Final artifact and merge results are recorded in target/arabic-fix-delivery.txt.
+- Existing roadmap limitations below remain applicable; this fix does not establish normal-desktop tray acceptance or exact likeness to an original Winamp capture.
 
 ## Implemented phases
 

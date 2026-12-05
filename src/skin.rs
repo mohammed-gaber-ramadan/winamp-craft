@@ -43,10 +43,10 @@ impl Skin {
         if !down{self.line(x+1.5,y+1.5,x+w-1.5,y+1.5,Color32::from_white_alpha(65));}
     }
     pub fn text(&self,x:f32,y:f32,t:&str,c:Color32,size:f32) {
-        self.p.text(self.pos(x,y-0.7*size),egui::Align2::LEFT_TOP,t,egui::FontId::monospace(9.5*size*self.scale),self.color(c));
+        crate::text::paint(&self.p,self.pos(x,y-0.7*size),egui::Align2::LEFT_TOP,t,egui::FontId::monospace(9.5*size*self.scale),self.color(c));
     }
     pub fn center(&self,x:f32,y:f32,w:f32,t:&str,c:Color32,size:f32){
-        self.p.text(self.pos(x+w/2.,y-0.7*size),egui::Align2::CENTER_TOP,t,egui::FontId::monospace(9.5*size*self.scale),self.color(c));
+        crate::text::paint(&self.p,self.pos(x+w/2.,y-0.7*size),egui::Align2::CENTER_TOP,t,egui::FontId::monospace(9.5*size*self.scale),self.color(c));
     }
     pub fn logo(&self,x:f32,y:f32,size:f32) {
         let points=[(0.58,0.),(0.12,0.54),(0.43,0.54),(0.26,1.),(0.9,0.38),(0.57,0.38),(0.8,0.)];
@@ -63,7 +63,7 @@ impl Skin {
         // Fit labels inside the face and center their actual font metrics.
         let font_size=9.0_f32.min(h-3.).min((w-4.)/(label.chars().count().max(1)as f32*0.61));
         let offset=if down{0.5}else{0.};
-        self.p.text(self.pos(x+w/2.+offset,y+h/2.+offset),egui::Align2::CENTER_CENTER,label,egui::FontId::monospace(font_size*self.scale),if lit{self.theme.accent}else{self.theme.text});
+        crate::text::paint(&self.p,self.pos(x+w/2.+offset,y+h/2.+offset),egui::Align2::CENTER_CENTER,label,egui::FontId::monospace(font_size*self.scale),if lit{self.theme.accent}else{self.theme.text});
         self.focus(&response,x,y,w,h);
         response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip)
     }
@@ -140,7 +140,7 @@ impl Skin {
         r.on_hover_text(format!("{value:+.1} dB · Double-click to reset"))
     }
     pub fn seven(&self,x:f32,y:f32,text:&str) {
-        self.p.text(self.pos(x,y-3.),egui::Align2::LEFT_TOP,text,egui::FontId::monospace(17.*self.scale),self.theme.accent);
+        crate::text::paint(&self.p,self.pos(x,y-3.),egui::Align2::LEFT_TOP,text,egui::FontId::monospace(17.*self.scale),self.theme.accent);
     }
     pub fn triangle(&self,x:f32,y:f32,w:f32,h:f32,right:bool,color:Color32){
         let points=if right{vec![self.pos(x,y),self.pos(x,y+h),self.pos(x+w,y+h/2.)]}else{vec![self.pos(x+w,y),self.pos(x+w,y+h),self.pos(x,y+h/2.)]};

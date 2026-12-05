@@ -6,6 +6,7 @@ mod library;
 mod media;
 mod diagnostics;
 mod skin;
+mod text;
 mod themes;
 mod presets;
 mod tray;
@@ -72,6 +73,7 @@ impl Player {
     fn new(cc:&eframe::CreationContext<'_>,screenshot:Option<PathBuf>)->Self {
         // Preserve native DPI scaling; fonts and shapes rasterize at the actual display density.
         cc.egui_ctx.set_theme(egui::ThemePreference::Dark);
+        text::install_fonts(&cc.egui_ctx);
         let mut visuals=egui::Visuals::dark();visuals.window_corner_radius=egui::CornerRadius::same(8);visuals.panel_fill=BG;
         visuals.selection.bg_fill=Color32::from_rgb(29,66,113);cc.egui_ctx.set_visuals(visuals);
         let verifying=std::env::args().any(|a|a=="--feature-smoke-test");
@@ -83,6 +85,15 @@ impl Player {
             let args:Vec<String>=std::env::args().collect();
             if let Some(i)=args.iter().position(|a|a=="--theme"){settings.theme=args.get(i+1).and_then(|s|s.parse::<usize>().ok()).unwrap_or(0).min(9);}
         }
+        // Deterministic display fixtures never read or write the person's collection.
+        if screenshot.is_some() && std::env::args().any(|a|a=="--arabic-preview"){
+            let titles=["Amr Diab Mix 2025 - عمرو دياب نور العين","عمرو دياب - تملي معاك","تَمَلِّي مَعَاك (Live 2025)","نور العين","أغنية & أغنية","عمرو دياب - أغنية عربية طويلة لاختبار عرض الاسم بدون مربعات"];
+            settings.tracks=titles.iter().map(|title|Track{path:None,title:(*title).into(),duration:222.,demo:0}).collect();
+            settings.current_track=Some(if std::env::args().any(|a|a=="--rtl-title"){1}else{0});
+            settings.history=settings.tracks.clone();
+            settings.playlists.insert("أغاني عمرو دياب".into(),settings.tracks.clone());
+            settings.library=titles.iter().enumerate().map(|(i,title)|library::Entry{path:PathBuf::from(format!("C:/Music/أغاني/{i}.mp3")),title:(*title).into(),artist:"عمرو دياب".into(),album:"نور العين 2025".into(),genre:"عربي".into(),duration:222.,..Default::default()}).collect();
+        }
         let tray=if screenshot.is_none(){match tray::Tray::new(cc.egui_ctx.clone(),verifying){Ok(tray)=>Some(tray),Err(e)=>{let _=std::fs::write(app_dir().join("tray-init-error.txt"),e);None}}}else{None};
         let audio=Audio::new();{let mut s=audio.shared.lock().unwrap();s.volume=settings.volume;s.balance=settings.balance;s.bands=settings.bands;s.preamp=settings.preamp;s.enabled=settings.eq_on;}
         if !settings.output.is_empty(){audio.send(Command::Output(settings.output.clone()));}
@@ -90,7 +101,7 @@ impl Player {
         let restore=current.filter(|i|screenshot.is_none()&&!verifying&&(settings.resume_on_launch||!settings.tracks[*i].path.as_ref().is_some_and(|p|p.to_string_lossy().contains("://"))));
         if let Some(i)=restore{let t=&settings.tracks[i];audio.send(Command::Restore(t.path.clone(),t.demo,settings.position.max(0.),settings.resume_on_launch));}
         let pending_metadata=settings.tracks.iter().filter_map(|t|t.path.clone()).filter(|p|!p.to_string_lossy().contains("://")&&settings.library.iter().any(|e|&e.path==p&&e.fingerprint.is_empty())).collect();
-        Self{storage_error,audio,settings,current,selected:current.or(Some(0)),loaded:restore.is_some(),scroll:0,menu:false,presets:std::env::args().any(|a|a=="--show-presets"),help:false,jump:false,query:String::new(),shade:false,on_top:false,remaining:false,visualizer:0,notice:"L: OPEN MUSIC  |  X: PLAY DEMO".into(),notice_at:Instant::now(),screenshot,frames:0,screenshot_requested:false,last_height:0.,last_scale:0.,last_spectrum:[0.;19],rng:1796392109,error_seen:String::new(),theme_editor:std::env::args().any(|a|a=="--show-theme-editor"),theme_preview:false,theme_draft:themes::Palette::from_theme(themes::THEMES[0]),visualizer_open:std::env::args().any(|a|a=="--show-visualizer"),radio_open:std::env::args().any(|a|a=="--show-radio"),station_name:String::new(),station_url:String::new(),listening_open:std::env::args().any(|a|a=="--show-listening"),preset_name:String::new(),preset_selected:String::new(),media:None,media_attempted:false,queue_open:false,playlist_name:String::new(),drag_track:None,history_recorded:false,library_open:std::env::args().any(|a|a=="--show-library"),library_tab:0,library_query:String::new(),library_selected:None,pending_metadata, rescan_requested:false,scan:None,artwork:None,themes_open:std::env::args().any(|a|a=="--show-themes"),tray,quitting:false,hidden:false,verification:if verifying{Some((0,Instant::now(),0.))}else{None}}
+        Self{storage_error,audio,settings,current,selected:current.or(Some(0)),loaded:restore.is_some(),scroll:0,menu:false,presets:std::env::args().any(|a|a=="--show-presets"),help:false,jump:std::env::args().any(|a|a=="--show-search"),query:String::new(),shade:false,on_top:false,remaining:false,visualizer:0,notice:"L: OPEN MUSIC  |  X: PLAY DEMO".into(),notice_at:Instant::now(),screenshot,frames:0,screenshot_requested:false,last_height:0.,last_scale:0.,last_spectrum:[0.;19],rng:1796392109,error_seen:String::new(),theme_editor:std::env::args().any(|a|a=="--show-theme-editor"),theme_preview:false,theme_draft:themes::Palette::from_theme(themes::THEMES[0]),visualizer_open:std::env::args().any(|a|a=="--show-visualizer"),radio_open:std::env::args().any(|a|a=="--show-radio"),station_name:String::new(),station_url:String::new(),listening_open:std::env::args().any(|a|a=="--show-listening"),preset_name:String::new(),preset_selected:String::new(),media:None,media_attempted:false,queue_open:std::env::args().any(|a|a=="--show-queue"),playlist_name:String::new(),drag_track:None,history_recorded:false,library_open:std::env::args().any(|a|a=="--show-library"),library_tab:0,library_query:String::new(),library_selected:None,pending_metadata, rescan_requested:false,scan:None,artwork:None,themes_open:std::env::args().any(|a|a=="--show-themes"),tray,quitting:false,hidden:false,verification:if verifying{Some((0,Instant::now(),0.))}else{None}}
     }
     fn tell(&mut self,s:impl Into<String>){self.notice=s.into();self.notice_at=Instant::now();}
     fn play(&mut self,index:usize) {
@@ -148,17 +159,17 @@ impl Player {
     fn creative_dialogs(&mut self,ctx:&egui::Context){
         if self.theme_editor{
             let mut open=true;egui::Window::new("Original theme editor").open(&mut open).default_width(370.).show(ctx,|ui|{
-                let label=ui.label("Theme name");ui.text_edit_singleline(&mut self.theme_draft.name).labelled_by(label.id);
-                for(label,color)in [("Panel",&mut self.theme_draft.panel),("Text",&mut self.theme_draft.text),("Audio accent",&mut self.theme_draft.accent),("Gold accent",&mut self.theme_draft.gold),("Display",&mut self.theme_draft.display),("Buttons",&mut self.theme_draft.metal)]{ui.horizontal(|ui|{ui.label(label);ui.color_edit_button_srgb(color);});}
+                let label=text::label(ui,"Theme name");ui.text_edit_singleline(&mut self.theme_draft.name).labelled_by(label.id);
+                for(label,color)in [("Panel",&mut self.theme_draft.panel),("Text",&mut self.theme_draft.text),("Audio accent",&mut self.theme_draft.accent),("Gold accent",&mut self.theme_draft.gold),("Display",&mut self.theme_draft.display),("Buttons",&mut self.theme_draft.metal)]{ui.horizontal(|ui|{text::label(ui,label);ui.color_edit_button_srgb(color);});}
                 ui.checkbox(&mut self.theme_preview,"Preview on player");
                 if ui.add_enabled(!self.theme_draft.name.trim().is_empty(),egui::Button::new("Save and apply")).clicked(){let name=self.theme_draft.name.trim().to_owned();self.settings.user_themes.insert(name.clone(),self.theme_draft.clone());self.settings.theme_custom=Some(name);self.theme_preview=false;self.save_settings();}
                 ui.horizontal(|ui|{
-                    if ui.button("Import").clicked(){if let Some(path)=rfd::FileDialog::new().add_filter("Theme JSON",&["json"]).pick_file(){match std::fs::read(path).ok().and_then(|b|serde_json::from_slice::<themes::Palette>(&b).ok()){Some(p)if !p.name.trim().is_empty()=>{self.theme_draft=p;self.theme_preview=true;},_=>self.tell("Invalid theme file.")}}}
-                    if ui.button("Export").clicked(){if let Some(path)=rfd::FileDialog::new().set_file_name("Winamp Craft theme.json").save_file(){match std::fs::write(path,serde_json::to_vec_pretty(&self.theme_draft).unwrap()){Ok(_)=>self.tell("THEME EXPORTED"),Err(e)=>self.tell(e.to_string())}}}
-                    if ui.button("Reset").clicked(){self.theme_draft=themes::Palette::from_theme(themes::theme(self.settings.theme));self.settings.theme_custom=None;self.theme_preview=false;}
+                    if text::button(ui,"Import").clicked(){if let Some(path)=rfd::FileDialog::new().add_filter("Theme JSON",&["json"]).pick_file(){match std::fs::read(path).ok().and_then(|b|serde_json::from_slice::<themes::Palette>(&b).ok()){Some(p)if !p.name.trim().is_empty()=>{self.theme_draft=p;self.theme_preview=true;},_=>self.tell("Invalid theme file.")}}}
+                    if text::button(ui,"Export").clicked(){if let Some(path)=rfd::FileDialog::new().set_file_name("Winamp Craft theme.json").save_file(){match std::fs::write(path,serde_json::to_vec_pretty(&self.theme_draft).unwrap()){Ok(_)=>self.tell("THEME EXPORTED"),Err(e)=>self.tell(e.to_string())}}}
+                    if text::button(ui,"Reset").clicked(){self.theme_draft=themes::Palette::from_theme(themes::theme(self.settings.theme));self.settings.theme_custom=None;self.theme_preview=false;}
                 });
-                ui.separator();ui.label("Saved themes");let names:Vec<_>=self.settings.user_themes.keys().cloned().collect();
-                for name in names{if ui.selectable_label(self.settings.theme_custom.as_ref()==Some(&name),&name).clicked(){self.theme_draft=self.settings.user_themes[&name].clone();self.settings.theme_custom=Some(name);self.theme_preview=false;}}
+                ui.separator();text::label(ui,"Saved themes");let names:Vec<_>=self.settings.user_themes.keys().cloned().collect();
+                for name in names{if text::selectable_label(ui,self.settings.theme_custom.as_ref()==Some(&name),&name).clicked(){self.theme_draft=self.settings.user_themes[&name].clone();self.settings.theme_custom=Some(name);self.theme_preview=false;}}
             });self.theme_editor=open;
         }
         if self.visualizer_open{
@@ -172,15 +183,15 @@ impl Player {
         }
         if self.radio_open{
             let mut open=true;egui::Window::new("Internet radio").open(&mut open).default_width(410.).show(ctx,|ui|{
-                let label=ui.label("Station name");ui.text_edit_singleline(&mut self.station_name).labelled_by(label.id);let label=ui.label("HTTP or HTTPS audio stream URL");ui.text_edit_singleline(&mut self.station_url).labelled_by(label.id);
+                let label=text::label(ui,"Station name");ui.text_edit_singleline(&mut self.station_name).labelled_by(label.id);let label=text::label(ui,"HTTP or HTTPS audio stream URL");ui.text_edit_singleline(&mut self.station_url).labelled_by(label.id);
                 ui.small("Direct audio streams supported by Windows codecs. Local music works offline.");
                 ui.horizontal(|ui|{
-                    if ui.button("Play stream").clicked(){self.play_station();}
-                    if ui.button("Save favorite").clicked(){if valid_stream(&self.station_url)&&!self.station_name.trim().is_empty(){self.settings.stations.insert(self.station_name.trim().into(),self.station_url.trim().into());self.save_settings();}else{self.tell("Enter a name and a valid HTTP(S) stream URL.");}}
+                    if text::button(ui,"Play stream").clicked(){self.play_station();}
+                    if text::button(ui,"Save favorite").clicked(){if valid_stream(&self.station_url)&&!self.station_name.trim().is_empty(){self.settings.stations.insert(self.station_name.trim().into(),self.station_url.trim().into());self.save_settings();}else{self.tell("Enter a name and a valid HTTP(S) stream URL.");}}
                 });
-                let stations=self.settings.stations.clone();for(name,url)in stations{ui.horizontal(|ui|{if ui.button(&name).clicked(){self.station_name=name.clone();self.station_url=url;self.play_station();}if ui.small_button("Remove").clicked(){self.settings.stations.remove(&name);}});}
-                let state=self.audio.state();ui.separator();ui.label(if let Some(e)=state.error{e}else if state.loading||state.playing{state.status}else{"Stopped / paused".into()});
-                if ui.button("Reconnect").clicked(){self.play_station();}
+                let stations=self.settings.stations.clone();for(name,url)in stations{ui.horizontal(|ui|{if text::button(ui,&name).clicked(){self.station_name=name.clone();self.station_url=url;self.play_station();}if ui.small_button("Remove").clicked(){self.settings.stations.remove(&name);}});}
+                let state=self.audio.state();ui.separator();text::label(ui,if let Some(e)=state.error{e}else if state.loading||state.playing{state.status}else{"Stopped / paused".into()});
+                if text::button(ui,"Reconnect").clicked(){self.play_station();}
             });self.radio_open=open;
         }
     }
@@ -202,18 +213,18 @@ impl Player {
     fn listening_dialog(&mut self,ctx:&egui::Context){
         if !self.listening_open{return;}let mut open=true;
         egui::Window::new("Listening quality").open(&mut open).default_width(400.).show(ctx,|ui|{
-            ui.label("ReplayGain");ui.horizontal(|ui|{ui.selectable_value(&mut self.settings.replay_gain,0,"Off");ui.selectable_value(&mut self.settings.replay_gain,1,"Track");ui.selectable_value(&mut self.settings.replay_gain,2,"Album");});
+            text::label(ui,"ReplayGain");ui.horizontal(|ui|{ui.selectable_value(&mut self.settings.replay_gain,0,"Off");ui.selectable_value(&mut self.settings.replay_gain,1,"Track");ui.selectable_value(&mut self.settings.replay_gain,2,"Album");});
             ui.small("Uses embedded gain tags. Album mode falls back to track gain.");
             ui.add(egui::Slider::new(&mut self.settings.crossfade,0. ..=10.).text("Crossfade seconds"));
             ui.small("Set 0 for gapless compatible local tracks. Shuffle uses ordinary transitions.");
-            ui.separator();ui.label("Custom equalizer presets");let label=ui.label("Preset name");ui.text_edit_singleline(&mut self.preset_name).labelled_by(label.id);
+            ui.separator();text::label(ui,"Custom equalizer presets");let label=text::label(ui,"Preset name");ui.text_edit_singleline(&mut self.preset_name).labelled_by(label.id);
             if ui.add_enabled(!self.preset_name.trim().is_empty(),egui::Button::new("Save current EQ")).clicked(){self.settings.custom_eq.insert(self.preset_name.trim().to_owned(),EqPreset{bands:self.settings.bands,preamp:self.settings.preamp});self.save_settings();}
             let names:Vec<_>=self.settings.custom_eq.keys().cloned().collect();
-            egui::ScrollArea::vertical().max_height(100.).show(ui,|ui|{for name in names{if ui.selectable_label(self.preset_selected==name,&name).clicked(){self.preset_selected=name.clone();let p=&self.settings.custom_eq[&name];self.settings.bands=p.bands;self.settings.preamp=p.preamp;self.settings.eq_on=true;}}});
+            egui::ScrollArea::vertical().max_height(100.).show(ui,|ui|{for name in names{if text::selectable_label(ui,self.preset_selected==name,&name).clicked(){self.preset_selected=name.clone();let p=&self.settings.custom_eq[&name];self.settings.bands=p.bands;self.settings.preamp=p.preamp;self.settings.eq_on=true;}}});
             if ui.add_enabled(!self.preset_selected.is_empty()&&!self.preset_name.trim().is_empty(),egui::Button::new("Rename selected")).clicked(){if let Some(p)=self.settings.custom_eq.remove(&self.preset_selected){self.preset_selected=self.preset_name.trim().to_owned();self.settings.custom_eq.insert(self.preset_selected.clone(),p);self.save_settings();}}
             ui.horizontal(|ui|{
-                if ui.button("Import presets").clicked(){if let Some(path)=rfd::FileDialog::new().add_filter("EQ presets JSON",&["json"]).pick_file(){match std::fs::read(path).ok().and_then(|b|serde_json::from_slice::<std::collections::BTreeMap<String,EqPreset>>(&b).ok()){Some(presets)if presets.iter().all(|(n,p)|!n.trim().is_empty()&&p.valid())=>{self.settings.custom_eq.extend(presets);self.tell("EQ PRESETS IMPORTED");},_=>self.tell("Invalid preset file. Use a Winamp Craft preset export.")}}}
-                if ui.button("Export presets").clicked(){if let Some(path)=rfd::FileDialog::new().set_file_name("Winamp Craft EQ.json").save_file(){match std::fs::write(path,serde_json::to_vec_pretty(&self.settings.custom_eq).unwrap()){Ok(_)=>self.tell("EQ PRESETS EXPORTED"),Err(e)=>self.tell(e.to_string())}}}
+                if text::button(ui,"Import presets").clicked(){if let Some(path)=rfd::FileDialog::new().add_filter("EQ presets JSON",&["json"]).pick_file(){match std::fs::read(path).ok().and_then(|b|serde_json::from_slice::<std::collections::BTreeMap<String,EqPreset>>(&b).ok()){Some(presets)if presets.iter().all(|(n,p)|!n.trim().is_empty()&&p.valid())=>{self.settings.custom_eq.extend(presets);self.tell("EQ PRESETS IMPORTED");},_=>self.tell("Invalid preset file. Use a Winamp Craft preset export.")}}}
+                if text::button(ui,"Export presets").clicked(){if let Some(path)=rfd::FileDialog::new().set_file_name("Winamp Craft EQ.json").save_file(){match std::fs::write(path,serde_json::to_vec_pretty(&self.settings.custom_eq).unwrap()){Ok(_)=>self.tell("EQ PRESETS EXPORTED"),Err(e)=>self.tell(e.to_string())}}}
             });
         });self.listening_open=open;
     }
@@ -228,14 +239,14 @@ impl Player {
     fn queue_dialog(&mut self,ctx:&egui::Context){
         if !self.queue_open{return;}let mut open=true;let mut load=None;
         egui::Window::new("Queue and playlists").open(&mut open).default_width(440.).show(ctx,|ui|{
-            ui.horizontal(|ui|{if ui.button("Play Next (selected track)").clicked(){self.play_next();}if ui.button("Move up").clicked(){self.move_selected(-1);}if ui.button("Move down").clicked(){self.move_selected(1);}});
-            ui.label("Drag tracks in the main playlist to reorder.");
-            let label=ui.label("Playlist name");ui.text_edit_singleline(&mut self.playlist_name).labelled_by(label.id);
+            ui.horizontal(|ui|{if text::button(ui,"Play Next (selected track)").clicked(){self.play_next();}if text::button(ui,"Move up").clicked(){self.move_selected(-1);}if text::button(ui,"Move down").clicked(){self.move_selected(1);}});
+            text::label(ui,"Drag tracks in the main playlist to reorder.");
+            let label=text::label(ui,"Playlist name");ui.text_edit_singleline(&mut self.playlist_name).labelled_by(label.id);
             if ui.add_enabled(!self.playlist_name.trim().is_empty(),egui::Button::new("Save current queue")).clicked(){self.settings.playlists.insert(self.playlist_name.trim().to_owned(),self.settings.tracks.clone());self.save_settings();}
             let names:Vec<_>=self.settings.playlists.keys().cloned().collect();
-            egui::ScrollArea::vertical().id_salt("saved-lists").max_height(140.).show(ui,|ui|{for name in names{ui.horizontal(|ui|{if ui.button(format!("Open {name}")).clicked(){load=Some(name.clone());}if ui.small_button("Delete").clicked(){self.settings.playlists.remove(&name);}});}});
-            ui.separator();ui.label("Playback history");
-            let history=self.settings.history.clone();egui::ScrollArea::vertical().id_salt("history").max_height(130.).show(ui,|ui|{for t in history.iter().rev(){if ui.button(&t.title).clicked(){self.settings.tracks.push(t.clone());self.play(self.settings.tracks.len()-1);}}});
+            egui::ScrollArea::vertical().id_salt("saved-lists").max_height(140.).show(ui,|ui|{for name in names{ui.horizontal(|ui|{if text::button(ui,format!("Open {name}")).clicked(){load=Some(name.clone());}if ui.small_button("Delete").clicked(){self.settings.playlists.remove(&name);}});}});
+            ui.separator();text::label(ui,"Playback history");
+            let history=self.settings.history.clone();egui::ScrollArea::vertical().id_salt("history").max_height(130.).show(ui,|ui|{for t in history.iter().rev(){if text::button(ui,&t.title).clicked(){self.settings.tracks.push(t.clone());self.play(self.settings.tracks.len()-1);}}});
         });self.queue_open=open;
         if let Some(name)=load{self.audio.send(Command::Stop);self.loaded=false;self.current=None;self.selected=Some(0);self.scroll=0;self.settings.tracks=self.settings.playlists[&name].clone();self.tell(format!("Opened playlist: {name}"));}
     }
@@ -252,34 +263,34 @@ impl Player {
     fn library_dialog(&mut self,ctx:&egui::Context){
         if !self.library_open{return;}let mut open=true;let mut enqueue=None;let mut locate=None;
         egui::Window::new("Music library").open(&mut open).default_width(475.).default_height(490.).show(ctx,|ui|{
-            ui.horizontal(|ui|{if ui.button("Add folder").clicked(){self.open_folder();}if ui.add_enabled(self.scan.is_none(),egui::Button::new("Rescan folders")).clicked(){self.start_scan();}if self.scan.is_some(){ui.spinner();ui.label("Scanning in background");}});
-            for folder in &self.settings.folders{ui.small(folder.display().to_string());}
-            ui.horizontal(|ui|{for(i,name)in ["Tracks","Artists","Albums","Genres"].iter().enumerate(){if ui.selectable_label(self.library_tab==i,*name).clicked(){self.library_tab=i;self.library_query.clear();}}});
-            let label=ui.label("Search library");ui.text_edit_singleline(&mut self.library_query).labelled_by(label.id);
+            ui.horizontal(|ui|{if text::button(ui,"Add folder").clicked(){self.open_folder();}if ui.add_enabled(self.scan.is_none(),egui::Button::new("Rescan folders")).clicked(){self.start_scan();}if self.scan.is_some(){ui.spinner();text::label(ui,"Scanning in background");}});
+            for folder in &self.settings.folders{text::label(ui,folder.display().to_string());}
+            ui.horizontal(|ui|{for(i,name)in ["Tracks","Artists","Albums","Genres"].iter().enumerate(){if text::selectable_label(ui,self.library_tab==i,*name).clicked(){self.library_tab=i;self.library_query.clear();}}});
+            let label=text::label(ui,"Search library");ui.text_edit_singleline(&mut self.library_query).labelled_by(label.id);
             let query=self.library_query.to_lowercase();
             if self.library_tab>0{
                 let groups:std::collections::BTreeSet<String>=self.settings.library.iter().map(|e|match self.library_tab{1=>&e.artist,2=>&e.album,_=>&e.genre}).filter(|s|!s.is_empty()&&(query.is_empty()||s.to_lowercase().contains(&query))).cloned().collect();
-                egui::ScrollArea::horizontal().max_height(60.).show(ui,|ui|{ui.horizontal_wrapped(|ui|{for name in groups{if ui.button(&name).clicked(){self.library_query=name;}}});});
+                egui::ScrollArea::horizontal().max_height(60.).show(ui,|ui|{ui.horizontal_wrapped(|ui|{for name in groups{if text::button(ui,&name).clicked(){self.library_query=name;}}});});
             }
             let filtered:Vec<_>=self.settings.library.iter().enumerate().filter(|(_,e)|format!("{} {} {} {}",e.title,e.artist,e.album,e.genre).to_lowercase().contains(&query)).map(|(i,_)|i).collect();
-            ui.label(format!("{} tracks",filtered.len()));
+            text::label(ui,format!("{} tracks",filtered.len()));
             egui::ScrollArea::vertical().max_height(240.).show(ui,|ui|{
                 for i in filtered{
                     let e=&self.settings.library[i];let label=format!("{}{}  •  {}  •  {}  {}",if e.missing{"Missing: "}else{""},e.title,if e.artist.is_empty(){"Unknown artist"}else{&e.artist},if e.album.is_empty(){"Unknown album"}else{&e.album},time(e.duration));
-                    let response=ui.selectable_label(self.library_selected.as_ref()==Some(&e.path),label).on_hover_text(e.path.display().to_string());
+                    let response=text::selectable_label(ui,self.library_selected.as_ref()==Some(&e.path),label).on_hover_ui(|ui|{text::label(ui,e.path.display().to_string());});
                     if response.clicked(){self.library_selected=Some(e.path.clone());}
                     if response.double_clicked(){enqueue=Some(i);}
                 }
             });
             if let Some(i)=self.settings.library.iter().position(|e|self.library_selected.as_ref()==Some(&e.path)){
-                let e=&self.settings.library[i];ui.separator();ui.label(format!("{} • Track {} • {}",e.title,e.number,if e.genre.is_empty(){"Unknown genre"}else{&e.genre}));
+                let e=&self.settings.library[i];ui.separator();text::label(ui,format!("{} • Track {} • {}",e.title,e.number,if e.genre.is_empty(){"Unknown genre"}else{&e.genre}));
                 if let Some(path)=&e.artwork{
                     if self.artwork.as_ref().map(|(p,_)|p)!=Some(path){
                         self.artwork=std::fs::read(path).ok().and_then(|b|image::load_from_memory(&b).ok()).map(|img|{let img=img.thumbnail(160,160).to_rgba8();let color=egui::ColorImage::from_rgba_unmultiplied([img.width()as usize,img.height()as usize],img.as_raw());(path.clone(),ctx.load_texture("album-art",color,egui::TextureOptions::LINEAR))});
                     }
                     if let Some((_,texture))=&self.artwork{ui.image((texture.id(),Vec2::splat(80.)));}
                 }else{ui.colored_label(Color32::from_rgb(230,185,65),"♫  WINAMP CRAFT");}
-                ui.horizontal(|ui|{if ui.button("Add to queue").clicked(){enqueue=Some(i);}if ui.button("Locate missing file").clicked(){locate=Some(i);}});
+                ui.horizontal(|ui|{if text::button(ui,"Add to queue").clicked(){enqueue=Some(i);}if text::button(ui,"Locate missing file").clicked(){locate=Some(i);}});
             }
         });
         self.library_open=open;
@@ -346,10 +357,14 @@ impl Player {
         for (i,label) in ["O","A","I","D","V"].iter().enumerate(){s.text(11.,24.+i as f32*8.,label,LIGHT,0.7);}
         s.bevel(111.,23.,154.,15.,true);s.fill(113.,25.,150.,11.,INK);
         let title=if state.loading{state.status.clone()}else if let Some(index)=self.current {format!("{}. {}",index+1,self.settings.tracks[index].title)}else{"WINAMP CRAFT - READY TO PLAY".into()};
-        let clip=s.p.with_clip_rect(s.rect(114.,26.,148.,8.));let tx=Skin{p:clip,origin:s.origin,scale:s.scale,theme:s.theme};
-        let excess=(title.chars().count()as f32*6.-148.).max(0.);
+        let clip=s.p.with_clip_rect(s.rect(114.,25.,148.,12.));let tx=Skin{p:clip,origin:s.origin,scale:s.scale,theme:s.theme};
+        let title_font=egui::FontId::monospace(if text::needs_shaping(&title){8.2}else{9.5}*s.scale);
+        let excess=(text::size(&s.p,&title,title_font.clone()).x/s.scale-148.).max(0.);
         let offset=if excess>0.{let t=ctx.input(|i|i.time) as f32;(t*12.%(excess+80.)-35.).clamp(0.,excess)}else{0.};
-        tx.text(114.-offset,27.,&title,GREEN,1.);
+        if text::needs_shaping(&title){
+            let rtl=text::right_to_left(&title);
+            text::paint(&tx.p,s.pos(if rtl{262.+offset}else{114.-offset},31.),if rtl{egui::Align2::RIGHT_CENTER}else{egui::Align2::LEFT_CENTER},&title,title_font,s.theme.accent);
+        }else{tx.text(114.-offset,27.,&title,GREEN,1.);}
         let bitrate=if self.loaded && state.duration>0.{self.current.and_then(|i|self.settings.tracks[i].path.as_ref()).and_then(|p|std::fs::metadata(p).ok()).map(|m|(m.len()as f32*8./state.duration/1000.)as u32).unwrap_or(1411)}else{0};
         s.fill(111.,42.,23.,10.,INK);s.text(113.,44.,&format!("{bitrate:>4}"),GREEN,0.8);s.text(136.,44.,"KBPS",LIGHT,0.75);
         s.fill(157.,42.,18.,10.,INK);s.text(159.,44.,&format!("{:02}",state.rate/1000),GREEN,0.8);s.text(177.,44.,"KHZ",LIGHT,0.75);
@@ -411,16 +426,20 @@ impl Player {
             if let Some(t)=self.settings.tracks.get(i) {
                 if self.selected==Some(i){s.fill(13.,ry-1.,238.,9.5,s.theme.accent.gamma_multiply(0.22));}
                 let color=if self.current==Some(i){Color32::WHITE}else{GREEN};
-                let clip=s.p.with_clip_rect(s.rect(15.,ry,207.,8.));
+                let clip=s.p.with_clip_rect(s.rect(15.,ry-0.5,207.,9.5));
                 let st=Skin{p:clip,origin:s.origin,scale:s.scale,theme:s.theme};
-                st.text(15.,ry,&format!("{}. {}",i+1,t.title),color,0.75);
+                if text::needs_shaping(&t.title){
+                    st.text(15.,ry,&format!("{}.",i+1),color,0.75);
+                    let rtl=text::right_to_left(&t.title);
+                    text::paint(&st.p.with_clip_rect(s.rect(29.,ry-0.5,193.,9.5)),s.pos(if rtl{221.}else{29.},ry+4.),if rtl{egui::Align2::RIGHT_CENTER}else{egui::Align2::LEFT_CENTER},&t.title,egui::FontId::monospace(7.125*s.scale),s.color(color));
+                }else{st.text(15.,ry,&format!("{}. {}",i+1,t.title),color,0.75);}
                 s.text(226.,ry,&if t.duration>0.{time(t.duration)}else{"--:--".into()},color,0.7);
                 let r=ui.interact(s.rect(13.,ry-1.,238.,9.5),Id::new(("track",i)),Sense::click_and_drag())
-                    .on_hover_text(if let Some(p)=&t.path{p.display().to_string()}else{"Built-in demo - double-click to play".into()});
+                    .on_hover_ui(|ui|{text::label(ui,&t.title);if let Some(p)=&t.path{text::label(ui,p.display().to_string());}else{text::label(ui,"Built-in demo - double-click to play");}});
                 if r.clicked(){select=Some(i);}if r.double_clicked(){play=Some(i);}
                 if r.drag_started(){self.drag_track=Some(i);}
                 if r.drag_stopped(){if let Some(pointer)=r.interact_pointer_pos(){let row=(((pointer.y-s.origin.y)/s.scale-y-22.)/9.5).round().clamp(0.,(PLAYLIST_ROWS-1)as f32)as usize;select=Some((self.scroll+row).min(self.settings.tracks.len()-1));}}
-                r.context_menu(|ui|{if ui.button("Play Next").clicked(){next_track=Some(i);ui.close_menu();}});
+                r.context_menu(|ui|{if text::button(ui,"Play Next").clicked(){next_track=Some(i);ui.close_menu();}});
             }
         }
         if let Some(i)=select{if let Some(from)=self.drag_track.take().filter(|_|ctx.input(|i|i.pointer.any_released())){self.reorder(from,i);}self.selected=Some(i);}if let Some(i)=play{self.play(i);}
@@ -458,22 +477,22 @@ impl Player {
         if self.menu {
             let mut open=true;
             egui::Window::new("Winamp Craft").id(Id::new("player-menu")).open(&mut open).vscroll(true).max_height(590.).resizable(false).collapsible(false).default_width(285.).show(ctx,|ui|{
-                if ui.button("Open music filesâ€¦                 L").clicked(){self.open_files();self.menu=false;}
-                if ui.button("Add a music folderâ€¦").clicked(){self.open_folder();self.menu=false;}
-                if ui.button("Save playlistâ€¦               Ctrl+S").clicked(){self.save_playlist();self.menu=false;}
-                if ui.button("Visualizer...").clicked(){self.visualizer_open=true;self.menu=false;}
-                if ui.button("Theme editor...").clicked(){self.theme_draft=themes::Palette::from_theme(self.active_theme());self.theme_editor=true;self.menu=false;}
-                if ui.button("Internet radio...").clicked(){self.radio_open=true;self.menu=false;}
-                if ui.button("Listening quality and custom EQ...").clicked(){self.listening_open=true;self.menu=false;}
-                if ui.button("Queue and saved playlists...").clicked(){self.queue_open=true;self.menu=false;}
-                ui.label("Audio output");
+                if text::button(ui,"Open music filesâ€¦                 L").clicked(){self.open_files();self.menu=false;}
+                if text::button(ui,"Add a music folderâ€¦").clicked(){self.open_folder();self.menu=false;}
+                if text::button(ui,"Save playlistâ€¦               Ctrl+S").clicked(){self.save_playlist();self.menu=false;}
+                if text::button(ui,"Visualizer...").clicked(){self.visualizer_open=true;self.menu=false;}
+                if text::button(ui,"Theme editor...").clicked(){self.theme_draft=themes::Palette::from_theme(self.active_theme());self.theme_editor=true;self.menu=false;}
+                if text::button(ui,"Internet radio...").clicked(){self.radio_open=true;self.menu=false;}
+                if text::button(ui,"Listening quality and custom EQ...").clicked(){self.listening_open=true;self.menu=false;}
+                if text::button(ui,"Queue and saved playlists...").clicked(){self.queue_open=true;self.menu=false;}
+                text::label(ui,"Audio output");
                 let previous=self.settings.output.clone();
                 egui::ComboBox::from_id_salt("output").selected_text(if self.settings.output.is_empty(){"Windows default"}else{&self.settings.output}).show_ui(ui,|ui|{ui.selectable_value(&mut self.settings.output,String::new(),"Windows default");for name in audio::outputs(){ui.selectable_value(&mut self.settings.output,name.clone(),name);}});
                 if previous!=self.settings.output{self.audio.send(Command::Output(self.settings.output.clone()));}
-                if ui.button("Music library...").clicked(){self.library_open=true;self.menu=false;}
+                if text::button(ui,"Music library...").clicked(){self.library_open=true;self.menu=false;}
                 ui.separator();
-                if ui.button("Themes (10)...").clicked(){self.themes_open=true;self.menu=false;}
-                if ui.button("Equalizer presets (18)...").clicked(){self.presets=true;self.menu=false;}
+                if text::button(ui,"Themes (10)...").clicked(){self.themes_open=true;self.menu=false;}
+                if text::button(ui,"Equalizer presets (18)...").clicked(){self.presets=true;self.menu=false;}
                 ui.checkbox(&mut self.settings.resume_on_launch,"Start restored track automatically");
                 ui.checkbox(&mut self.settings.close_to_tray,"Close to notification area (keep playing)");
                 if self.tray.is_none(){ui.small("Notification icon unavailable. Close will exit safely.");}
@@ -481,21 +500,21 @@ impl Player {
                 ui.checkbox(&mut self.settings.pl_visible,"Playlist                           Alt+E");
                 ui.checkbox(&mut self.settings.shuffle,"Shuffle");ui.checkbox(&mut self.settings.repeat,"Repeat playlist");
                 if ui.checkbox(&mut self.on_top,"Always on top").changed(){ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if self.on_top{WindowLevel::AlwaysOnTop}else{WindowLevel::Normal}));}
-                ui.horizontal(|ui|{ui.label("Player size");for scale in [1.,1.5,2.,2.5,3.]{if ui.selectable_label(self.settings.scale==scale,format!("{scale}Ã—")).clicked(){self.settings.scale=scale;}}});
+                ui.horizontal(|ui|{text::label(ui,"Player size");for scale in [1.,1.5,2.,2.5,3.]{if text::selectable_label(ui,self.settings.scale==scale,format!("{scale}Ã—")).clicked(){self.settings.scale=scale;}}});
                 ui.separator();
-                if ui.button("Sort playlist Aâ€“Z").clicked(){self.audio.send(Command::Stop);self.loaded=false;self.current=None;self.settings.tracks.sort_by_key(|t|t.title.to_lowercase());self.selected=Some(0);self.tell("PLAYLIST SORTED");self.menu=false;}
-                if ui.button("Move selected track up").clicked(){self.move_selected(-1);}
-                if ui.button("Move selected track down").clicked(){self.move_selected(1);}
-                if ui.button("Clear playlist").clicked(){self.audio.send(Command::Stop);self.loaded=false;self.current=None;self.selected=None;self.settings.tracks.clear();self.menu=false;}
-                if ui.button("Restore original demo tunes").clicked(){for t in Settings::default().tracks{if !self.settings.tracks.iter().any(|x|x.path.is_none()&&x.demo==t.demo){self.settings.tracks.push(t);}}self.tell("ORIGINAL DEMO TUNES ADDED");self.menu=false;}
-                ui.separator();if ui.button("Keyboard shortcuts & about").clicked(){self.help=true;self.menu=false;}
-                if ui.button("Exit Winamp Craft").clicked(){self.exit(ctx);}
+                if text::button(ui,"Sort playlist Aâ€“Z").clicked(){self.audio.send(Command::Stop);self.loaded=false;self.current=None;self.settings.tracks.sort_by_key(|t|t.title.to_lowercase());self.selected=Some(0);self.tell("PLAYLIST SORTED");self.menu=false;}
+                if text::button(ui,"Move selected track up").clicked(){self.move_selected(-1);}
+                if text::button(ui,"Move selected track down").clicked(){self.move_selected(1);}
+                if text::button(ui,"Clear playlist").clicked(){self.audio.send(Command::Stop);self.loaded=false;self.current=None;self.selected=None;self.settings.tracks.clear();self.menu=false;}
+                if text::button(ui,"Restore original demo tunes").clicked(){for t in Settings::default().tracks{if !self.settings.tracks.iter().any(|x|x.path.is_none()&&x.demo==t.demo){self.settings.tracks.push(t);}}self.tell("ORIGINAL DEMO TUNES ADDED");self.menu=false;}
+                ui.separator();if text::button(ui,"Keyboard shortcuts & about").clicked(){self.help=true;self.menu=false;}
+                if text::button(ui,"Exit Winamp Craft").clicked(){self.exit(ctx);}
             });if !open{self.menu=false;}
         }
         if self.presets {
             let mut open=true;
             egui::Window::new("Equalizer presets").open(&mut open).resizable(false).collapsible(false).show(ctx,|ui|{
-                ui.label(format!("Active: {}",presets::selected(&self.settings.bands)));
+                text::label(ui,format!("Active: {}",presets::selected(&self.settings.bands)));
                 ui.small("Choose a sound, then fine-tune any band.");
                 ui.separator();
                 egui::Grid::new("preset-grid").num_columns(3).spacing([8.,8.]).show(ui,|ui|{
@@ -507,14 +526,14 @@ impl Player {
                 });
                 ui.separator();
                 ui.small("Boosted presets lower preamp for headroom.");
-                if ui.button("Done").clicked(){self.presets=false;}
+                if text::button(ui,"Done").clicked(){self.presets=false;}
 
             });if !open{self.presets=false;}
         }
         if self.themes_open {
             let mut open=true;
             egui::Window::new("Themes - 10 classics reimagined").open(&mut open).resizable(false).collapsible(false).default_width(370.).show(ctx,|ui|{
-                ui.label("Smooth themes inspired by familiar Winamp skins.");
+                text::label(ui,"Smooth themes inspired by familiar Winamp skins.");
                 ui.small("All themes keep your classic player layout.");
                 ui.separator();
                 egui::ScrollArea::vertical().max_height(380.).show(ui,|ui|{
@@ -526,7 +545,7 @@ impl Player {
                             ui.painter().line_segment([rect.min+Vec2::new(7.,10.),rect.min+Vec2::new(43.,10.)],egui::Stroke::new(2_f32,theme.accent));
                             ui.painter().rect_filled(egui::Rect::from_min_size(rect.min+Vec2::new(6.,20.),Vec2::new(27.,5.)),1.,theme.metal);
                             ui.vertical(|ui|{
-                                if ui.selectable_label(self.settings.theme==i,theme.name).clicked(){self.settings.theme=i;self.settings.theme_custom=None;self.tell(format!("THEME: {}",theme.name));self.save_settings();}
+                                if text::selectable_label(ui,self.settings.theme==i,theme.name).clicked(){self.settings.theme=i;self.settings.theme_custom=None;self.tell(format!("THEME: {}",theme.name));self.save_settings();}
                                 ui.small(theme.description);
                             });
                         });
@@ -534,7 +553,7 @@ impl Player {
                     }
                 });
                 ui.separator();
-                if ui.button("Done").clicked(){self.themes_open=false;}
+                if text::button(ui,"Done").clicked(){self.themes_open=false;}
             });
             if !open{self.themes_open=false;}
         }
@@ -542,19 +561,19 @@ impl Player {
             let mut open=true;let mut play=None;
             egui::Window::new("Jump to track").open(&mut open).resizable(false).default_width(340.).show(ctx,|ui|{
                 let r=ui.text_edit_singleline(&mut self.query);if !r.has_focus(){r.request_focus();}
-                egui::ScrollArea::vertical().max_height(250.).show(ui,|ui|{for (i,t) in self.settings.tracks.iter().enumerate(){if t.title.to_lowercase().contains(&self.query.to_lowercase()){if ui.selectable_label(self.selected==Some(i),format!("{}. {}",i+1,t.title)).double_clicked(){play=Some(i);} }}});
-                if ui.button("Play selected match").clicked() || ui.input(|i|i.key_pressed(egui::Key::Enter)){play=self.settings.tracks.iter().position(|t|t.title.to_lowercase().contains(&self.query.to_lowercase()));}
+                egui::ScrollArea::vertical().max_height(250.).show(ui,|ui|{for (i,t) in self.settings.tracks.iter().enumerate(){if t.title.to_lowercase().contains(&self.query.to_lowercase()){if text::selectable_label(ui,self.selected==Some(i),format!("{}. {}",i+1,t.title)).double_clicked(){play=Some(i);} }}});
+                if text::button(ui,"Play selected match").clicked() || ui.input(|i|i.key_pressed(egui::Key::Enter)){play=self.settings.tracks.iter().position(|t|t.title.to_lowercase().contains(&self.query.to_lowercase()));}
             });if !open{self.jump=false;}if let Some(i)=play{self.play(i);self.jump=false;}
         }
         if self.help {
             egui::Window::new("About Winamp Craft").open(&mut self.help).resizable(false).default_width(350.).show(ctx,|ui|{
-                ui.heading("Winamp Craft");ui.label("Classic desktop music with smooth high-DPI text and controls.");
-                ui.separator();ui.label("L / Ctrl+O    Open music\nX             Play\nC / Space     Pause / resume\nV             Stop\nZ / B         Previous / next\nLeft / Right  Seek 5 seconds\nUp / Down     Volume\nJ             Find a track\nDelete        Remove selected track\nCtrl+S        Save playlist\nAlt+G / Alt+E Equalizer / playlist");
-                ui.separator();ui.label("Drop audio files onto the player. Double-click a track to play it. Right-click anywhere for options. Double-click the title for window shade.");
-                ui.label("10-band audio EQ, preamp, stereo balance and a live spectrum. Double-click a band to reset it.");
-                ui.separator();ui.label("MP3, WAV, FLAC, AAC/M4A, WMA and other formats supported by Windows codecs. DRM-protected music cannot be played.");
-                ui.label("Includes three original synthesized demo tunes. Local M3U and PLS playlists are supported.");
-                ui.label("Independent recreation with original lightning artwork and ten inspired palettes. No external skin files or plug-ins are bundled.");
+                ui.heading("Winamp Craft");text::label(ui,"Classic desktop music with smooth high-DPI text and controls.");
+                ui.separator();text::label(ui,"L / Ctrl+O    Open music\nX             Play\nC / Space     Pause / resume\nV             Stop\nZ / B         Previous / next\nLeft / Right  Seek 5 seconds\nUp / Down     Volume\nJ             Find a track\nDelete        Remove selected track\nCtrl+S        Save playlist\nAlt+G / Alt+E Equalizer / playlist");
+                ui.separator();text::label(ui,"Drop audio files onto the player. Double-click a track to play it. Right-click anywhere for options. Double-click the title for window shade.");
+                text::label(ui,"10-band audio EQ, preamp, stereo balance and a live spectrum. Double-click a band to reset it.");
+                ui.separator();text::label(ui,"MP3, WAV, FLAC, AAC/M4A, WMA and other formats supported by Windows codecs. DRM-protected music cannot be played.");
+                text::label(ui,"Includes three original synthesized demo tunes. Local M3U and PLS playlists are supported.");
+                text::label(ui,"Independent recreation with original lightning artwork and ten inspired palettes. No external skin files or plug-ins are bundled.");
             });
         }
     }
@@ -676,10 +695,10 @@ impl eframe::App for Player {
             }
         });
         self.dialogs(ctx);
-        if let Some(error)=&self.storage_error{egui::Window::new("Settings need attention").show(ctx,|ui|{ui.label(error);});}
+        if let Some(error)=&self.storage_error{egui::Window::new("Settings need attention").show(ctx,|ui|{text::label(ui,error);});}
         if state.error.is_some(){
             egui::Window::new("Playback message").resizable(false).collapsible(false).show(ctx,|ui|{
-                ui.label(state.error.as_ref().unwrap());if ui.button("OK").clicked(){self.audio.shared.lock().unwrap().error=None;}
+                text::label(ui,state.error.as_ref().unwrap());if text::button(ui,"OK").clicked(){self.audio.shared.lock().unwrap().error=None;}
             });
         }
         let dropped=ctx.input(|i|i.raw.dropped_files.clone());if !dropped.is_empty(){let start=self.settings.tracks.len();for file in dropped{if let Some(path)=file.path{if path.is_dir(){if !self.settings.folders.contains(&path){self.settings.folders.push(path);}self.start_scan();self.library_open=true;}else{self.add_path(path,0);}}}if self.settings.tracks.len()>start{self.play(start);}}
@@ -708,8 +727,10 @@ impl eframe::App for Player {
 }
 fn audio_smoke_test(path:Option<PathBuf>){
     let audio=Audio::new();let source=path.as_ref().map(|p|p.display().to_string()).unwrap_or_else(||"built-in demo".into());audio.send(Command::Load(path,0));let deadline=Instant::now()+Duration::from_secs(10);
-    while !audio.state().playing&&Instant::now()<deadline{std::thread::sleep(Duration::from_millis(20));}
-    std::thread::sleep(Duration::from_millis(400));let a=audio.state();assert!(a.error.is_none(),"{:?}",a.error);assert!(a.playing&&a.position>0.1);assert!(a.spectrum.iter().any(|x|*x>0.1));
+    // Loading marks playback requested before the decoder and output deliver frames.
+    // Wait for actual progress within the deadline instead of assuming a fixed startup time.
+    while Instant::now()<deadline{let state=audio.state();if state.error.is_some()||(state.playing&&state.position>0.1){break;}std::thread::sleep(Duration::from_millis(20));}
+    let a=audio.state();assert!(a.error.is_none(),"{:?}",a.error);assert!(a.playing&&a.position>0.1,"No audio progress within 10 seconds: playing={}, position={}, loading={}, status={}",a.playing,a.position,a.loading,a.status);assert!(a.spectrum.iter().any(|x|*x>0.1));
     audio.send(Command::Pause);std::thread::sleep(Duration::from_millis(100));assert!(!audio.state().playing);
     audio.send(Command::Seek(10.));std::thread::sleep(Duration::from_millis(100));assert!((audio.state().position-10.).abs()<0.15);
     audio.send(Command::Pause);std::thread::sleep(Duration::from_millis(150));assert!(audio.state().position>10.);
