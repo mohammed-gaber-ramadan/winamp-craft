@@ -1,0 +1,55 @@
+name: Windows build and verification
+on:
+  push:
+    branches: [main, 'feature/**']
+  pull_request:
+  workflow_dispatch:
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Unit and decoder regressions
+        run: cargo test --locked
+      - name: Build Windows player
+        run: cargo build --release --locked
+      - name: Native audio checks
+        shell: pwsh
+        run: |
+          & ./target/release/winamp-craft.exe --has-audio-output
+          if ($LASTEXITCODE -eq 2) {
+            "SKIP: runner has no audio output; decoder/mixer regressions passed separately." | Set-Content audio-runner-status.txt
+            exit 0
+          }
+          & ./target/release/winamp-craft.exe --audio-smoke-test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & ./target/release/winamp-craft.exe --roadmap-smoke-test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Native tray lifecycle and screenshots
+        shell: pwsh
+        run: |
+          & ./target/release/winamp-craft.exe --has-audio-output
+          if ($LASTEXITCODE -eq 0) {
+            & ./target/release/winamp-craft.exe --feature-smoke-test
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          } else { "SKIP: tray audio lifecycle requires an audio output." | Set-Content tray-runner-status.txt }
+          & ./target/release/winamp-craft.exe --screenshot shots/ci.png
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Package portable and installer
+        shell: pwsh
+        run: |
+          ./packaging/package.ps1
+          ./packaging/check.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: winamp-craft-windows
+          path: |
+            dist/*.zip
+            dist/*Setup.exe
+            dist/*.txt
+            shots/*.png
+            *-runner-status.txt
+            target/release/*-test.txt
+            target/release/*-failure.txt

@@ -1,42 +1,62 @@
-# Winamp Craft
+# Winamp Craft 0.2
 
-A native Windows music player with the classic three-panel arrangement, smooth high-DPI typography, shared vector icons in the titlebar and both playback rows, beveled silver transport buttons and a gold lightning emblem. Button labels fit and center within their faces, with theme-aware hover, pressed and keyboard-focus states. Run **Winamp Craft.exe** or use Craft Anything's Open app button.
+A native Windows player for local music, with original demo audio, vector artwork, themes and visualizers. This is independent software and is not affiliated with Winamp.
 
-## Themes and equalizer
+Run **Winamp Craft.exe**. Open the lightning menu for **Music library**, **Queue and saved playlists**, **Listening quality**, **Theme editor**, **Visualizer**, **Internet radio**, and **Audio output**. The classic player, ten built-in palettes and eighteen built-in EQ presets remain available.
 
-Click the gold lightning button at the lower right of the main player, or choose **Themes (10)** from the top-left lightning menu. A preview list offers ten smooth interpretations: Winamp Classic, Winamp Modern, Bento, Big Bento, MMD3, Multipass, Nucleo NLog, Spirit, Quinto Black CT and Fusion AMPdeck. They share the classic layout and apply immediately. These are original built-in palettes inspired by familiar skins; they are not the original downloadable skins or a claimed popularity ranking. No external skin loader is included.
+## Playback and collections
 
-Choose **PRESETS** in the equalizer, or **Equalizer presets (18)** in the player menu. Options include Flat, Rock, Pop, Jazz, Classical, Dance, Electronic, Hip-hop, Bass boost, Bass & treble, Treble boost, Vocal, Acoustic, Live, Full bass, Headphones, Soft and Speech. The active name appears above the response curve; moving a band changes it to Custom. The presets process actual audio and enable the EQ. Boosted presets reduce preamp to provide headroom; you can adjust it afterwards. RESET restores a flat response. Double-click a band to reset that band.
+Local audio decodes incrementally into bounded queues. Playback starts before the complete file is decoded; seeking starts a new reader at the requested timestamp. Stop, pause, resume and track changes preserve EQ, balance, volume, live spectrum and waveform processing. The last track and position are restored paused by default. Enable **Start restored track automatically** only if desired.
 
-Theme choices, audio settings, panel sizes and playlist are saved locally in settings.json. Existing saved playlists and EQ values are retained when upgrading.
+Add folders from Music library and rescan in the background. Tracks stay in their original folders. Search titles, artists, albums and genres. Windows supplies available metadata; ID3v2 and FLAC embedded artwork are converted to a bounded PNG cache. Missing metadata falls back to the filename and an original music emblem. Full-file fingerprints are computed in the background to reconnect uniquely matching moved files. Ambiguous duplicates remain missing for manual **Locate missing file** recovery. Queue and saved-playlist paths are repaired together.
 
-## Notification area
+Double-click queue rows to play. Drag rows to reorder, right-click for **Play Next**, or use the move buttons. Save and reopen named playlists from the queue window; its history contains the last 200 started tracks. M3U/M3U8 and PLS import and M3U export are retained, including supported HTTP(S) entries.
 
-Close (X or Alt+F4) hides the window to the Windows notification area by default and music continues. Click the gold lightning tray icon to reopen, or right-click it for Show, Play / Pause, Previous, Next and **Exit Winamp Craft**. Opening the executable again also restores the running player. Windows controls whether the icon appears directly on the taskbar or inside its hidden-icons popup.
+Windows system media controls expose Play, Pause, Stop, Next and Previous when available. Select a named waveOut output or the Windows default from the player menu. Output removal triggers a fallback to the default with a visible message. Hardware media-key routing, device unplugging and system flyout behavior still need a normal desktop acceptance pass.
 
-To fully stop the application, choose **Exit Winamp Craft** in the tray or player menu. Disable **Close to notification area (keep playing)** in the player menu if Close should exit instead. If Windows cannot register the notification icon, Close exits rather than hiding an inaccessible player. The icon is removed on exit and registered again if Windows Explorer restarts.
+## Listening and appearance
 
-## Music and shortcuts
+Compatible consecutive local tracks are preloaded and joined through the same audio output queue without padding or closing the device. The generated continuous-WAV fixture verifies exact frame continuity. Crossfade defaults to zero, so gapless album transitions work without crossfade. Optional linear crossfade is adjustable up to ten seconds. Shuffle uses ordinary track transitions.
 
-Press L to add music, or drop audio files onto the window. Double-click a playlist row to play. Three original synthesized demo tunes are included.
+ReplayGain offers Off, Track and Album modes, reading ID3 TXXX and FLAC Vorbis-comment gain tags. Album mode falls back to track gain when no album gain is present. Other tag containers and codec-specific encoder-delay behavior require additional fixture coverage. Gain boosts and EQ can clip loud source material; choose lower preamp/volume as needed.
 
-- X play; C / Space pause or resume; V stop; Z / B previous / next.
-- Left / Right seek five seconds; Up / Down volume; mouse wheel over player adjusts volume.
-- J find a track; Delete remove selected; Ctrl+S save M3U.
-- Alt+G / Alt+E show equalizer / playlist.
-- Right-click or use the top-left lightning menu for files, folders, themes, presets, size and options.
-- Double-click the title to fold the player; drag the title to move it.
+Save, rename, import and export custom EQ presets in Listening quality; built-in presets are retained. The theme editor previews, saves, imports, exports and resets original palettes. Spectrum, waveform and orbit visualizers use live audio. No external skins, copyrighted recordings or third-party visualizer code are bundled.
 
-Windows Media Foundation decodes local music; Windows waveOut supplies audio. Format support (MP3, WAV, FLAC, M4A/AAC, WMA, Ogg, etc.) depends on installed Windows codecs. DRM files and online playlist URLs cannot be played. Local M3U/M3U8 and PLS import and M3U export are supported. Large files are decoded in a background thread before playing and can take time and memory. The spectrum is computed from decoded audio. No original recordings, skin assets or plug-in code are bundled.
+Internet radio accepts direct HTTP(S) audio URLs supported by Windows Media Foundation and stores named favorites. Connecting, buffering, retry and unavailable-source states are shown. Failed connections retry up to three times with increasing delays; Reconnect starts another attempt. Station playlists/HLS, DRM and embedded web players are not supported. Radio/network playback is implemented but not accepted in this environment: its loopback test encounters WinINet 0x80072EE4 under the restricted account.
 
-## Build and verification
+## Settings and Windows behavior
 
-Install Rust with the MSVC toolchain and the Visual Studio C++ build tools with a Windows SDK. From a Visual Studio **x64 Native Tools Command Prompt**, run `build.cmd` (or `cargo build --locked`) in the repository folder. The first build downloads the dependencies recorded in Cargo.lock; after they are cached, `build.cmd --offline` works without network access. Run `target\debug\winamp-craft.exe`, or copy it to `Winamp Craft.exe` in the repository folder for Craft Anything. `check.cmd` runs the audio filter, real WAV decoder and settings migration/round-trip tests; `check.cmd --offline` uses cached dependencies.
+Portable mode uses a portable.txt marker and settings.json beside the executable. Installed mode uses %APPDATA%/Winamp Craft/settings.json. Existing executable-adjacent settings are read first. Development builds also migrate the original project settings. Before upgrading a legacy file, a settings.before-roadmap.json backup is made. Settings writes use a temporary file and rename; unknown fields are retained. An unreadable or invalid saved file is preserved and automatic saving is disabled with a visible explanation.
 
-Machine-specific toolchain setup can be placed in an optional `build-local.cmd`, called by both scripts and excluded from Git. The published source contains Cargo.toml, Cargo.lock, both build scripts and all Rust modules. Generated executables, caches, screenshots, verification reports, local settings, playlists, credentials and media files are excluded by .gitignore. The three demo tunes and vector artwork are generated in Rust; there are no separate assets to redistribute. Third-party dependencies retain their own licenses. This is an independent project and is not affiliated with Winamp.
+Close hides the player only when Windows accepted its tray icon. Tray playback continues; click the icon to reopen or use its playback menu. Choose Exit to fully quit. If tray registration fails, Close exits safely.
 
-- `winamp-craft.exe --screenshot shots/example.png` exports a nonblank PNG and exits without saving settings or creating a tray icon. Optional `--theme 0` through `--theme 9`, `--show-themes`, and `--show-presets` capture specific appearances. Screenshot mode uses an inactive bottom-level window.
-- `winamp-craft.exe --audio-smoke-test [local-file]` checks Windows output, decoded playback, spectrum, pause, seek, resume and stop. Without a file it uses a built-in synthesized demo. For a file-based check, provide your own local audio file at least 12 seconds long; test recordings are excluded from the source repository.
-- `winamp-craft.exe --feature-smoke-test` uses isolated default settings to verify all 18 presets reach the live audio state, notification icon registration, native window hiding on Close, continued audio while hidden, native tray Show/Exit command delivery and window restoration. It exits and writes feature-smoke-test.txt on successful lifecycle checks. If the restricted build account cannot register with the Windows shell, the report explicitly marks icon registration SKIP and tests the remaining lifecycle with an unregistered helper window. This allowance exists only in verification mode; normal use never hides without an accepted icon. It does not overwrite user settings. Run it with no existing player instance.
+The new views use standard egui controls with labels, focus and keyboard navigation. Custom transports have descriptive widget metadata; sliders support arrow keys and show focus. Native Windows screen-reader integration remains incomplete because downloading the optional AccessKit dependency was blocked by the approval policy. High-DPI rendering preserves native display density; a real Narrator and multi-monitor DPI pass is still required.
 
-Theme-name references: [MMD3 archive](https://winampheritage.com/skin/mmd3/122902), [community skin discussion](https://getwacup.com/community/index.php?topic=2560.0), [Winamp skin archive](https://qmmp.ylsoftware.com/files/skins/winamp-skins/). Names acknowledge their inspiration; artwork and palettes here are independently drawn.
+## Build, test and package
+
+Install Rust/MSVC and the Visual Studio C++ tools with a Windows SDK. From an x64 Native Tools prompt:
+
+    build.cmd --release
+    check.cmd
+    powershell -NoProfile -ExecutionPolicy Bypass -File packaging/package.ps1
+    powershell -NoProfile -ExecutionPolicy Bypass -File packaging/check.ps1
+
+Use --offline after dependencies are cached. Optional machine-specific setup goes in ignored build-local.cmd. A portable ZIP and a per-user Windows setup EXE are written to dist/. The setup installs under LocalAppData/Programs/Winamp Craft, adds a Start menu shortcut and uninstall registration, and keeps settings during upgrades/uninstall. IExpress builds from relative paths to support project paths containing spaces. Packages are unsigned.
+
+packaging/check.ps1 tests the payload in target/install-check without changing the real Start menu or registry. A separate clean Windows machine must verify setup launch, real registration, uninstall, Windows policy/signing prompts, codec availability, system playback controls, actual tray clicks, device removal and Narrator. Do not treat the isolated payload check as a completed clean-machine acceptance test.
+
+GitHub Actions runs Windows builds, regression tests and packaging. A version tag matching Cargo.toml prepares an unpublished draft release; no tag or release was created in this work. GitHub access is blocked here. See VERIFICATION.md and roadmap-delivery.txt for actual results and commits.
+
+Diagnostic modes (never change user settings):
+
+- --audio-smoke-test [local-file]: Windows output, spectrum, pause/seek/resume/stop.
+- --roadmap-smoke-test: requires check.cmd's generated two-hour fixture; measures startup and private memory, seeking near the end, paused restore, output switching and missing-file errors.
+- --feature-smoke-test: presets and native tray lifecycle, with an explicit registration SKIP for a restricted shell.
+- --screenshot shots/player.png: exports the player and exits. Optional --show-library, --show-listening, --show-theme-editor, --show-radio or --show-visualizer opens a new view for inspection; --theme 0..9, --show-themes and --show-presets are retained.
+- Run the ignored network fixture explicitly from a normal Windows desktop: check.cmd -- --ignored.
+
+L / Ctrl+O opens files; X plays; C / Space pauses/resumes; V stops; Z/B previous/next; Left/Right seek; Up/Down adjust volume; J searches; Delete removes; Ctrl+S exports M3U; Alt+G/Alt+E toggle panels. Tab navigates controls and arrow keys adjust focused sliders.
+
+Generated fixtures, media, local settings, caches, packages and verification outputs are excluded from Git. Exact third-party dependency versions are in Cargo.lock; package notices and collected license texts accompany the binaries.
+
+Implementation references: [Microsoft Source Reader guide](https://learn.microsoft.com/en-us/windows/win32/medfound/processing-media-data-with-the-source-reader), [supported protocols](https://learn.microsoft.com/en-us/windows/win32/medfound/supported-protocols), [supported formats](https://learn.microsoft.com/en-us/windows/win32/medfound/supported-media-formats-in-media-foundation).

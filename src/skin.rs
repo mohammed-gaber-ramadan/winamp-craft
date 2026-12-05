@@ -57,6 +57,7 @@ impl Skin {
     }
     pub fn button(&self,ui:&egui::Ui,id:&str,x:f32,y:f32,w:f32,h:f32,label:&str,lit:bool,tip:&str)->Response {
         let response=ui.interact(self.rect(x,y,w,h),Id::new(id),Sense::click());
+        response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,true,tip));
         let down=response.is_pointer_button_down_on();
         self.control_face(x,y,w,h,down,response.hovered(),lit);
         // Fit labels inside the face and center their actual font metrics.
@@ -102,6 +103,7 @@ impl Skin {
     }
     pub fn window_button(&self,ui:&egui::Ui,id:&str,x:f32,y:f32,kind:Icon,tip:&str)->Response {
         let r=ui.interact(self.rect(x,y,9.,9.),Id::new(id),Sense::click());
+        r.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,true,tip));
         let down=r.is_pointer_button_down_on();
         self.control_face(x,y,9.,9.,down,r.hovered(),false);
         let shift=if down{0.4}else{0.};
@@ -112,6 +114,9 @@ impl Skin {
     pub fn hslider(&self,ui:&egui::Ui,id:&str,x:f32,y:f32,w:f32,value:&mut f32,min:f32,max:f32,color:Color32,tip:&str)->Response {
         let thumb=if id=="seek"{29.}else{14.};let r=ui.interact(self.rect(x,y,w,10.),Id::new(id),Sense::click_and_drag());
         if (r.dragged()||r.clicked()) && r.interact_pointer_pos().is_some(){let px=(r.interact_pointer_pos().unwrap().x-self.origin.x)/self.scale;*value=(min+(px-x-thumb/2.)/(w-thumb)*(max-min)).clamp(min,max);}
+        if r.has_focus(){ui.input(|i|{let step=(max-min)/100.;if i.key_pressed(egui::Key::ArrowLeft){*value=(*value-step).max(min);}if i.key_pressed(egui::Key::ArrowRight){*value=(*value+step).min(max);}if i.key_pressed(egui::Key::Home){*value=min;}if i.key_pressed(egui::Key::End){*value=max;}});}
+        r.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Slider,true,format!("{tip}: {value:.1}")));
+        self.focus(&r,x,y,w,10.);
         self.bevel(x,y+2.,w,5.,true);self.fill(x+2.,y+3.,w-4.,2.,Color32::from_rgb(9,13,12));
         let fraction=(*value-min)/(max-min);
         self.fill(x+2.,y+3.,(w-4.)*fraction,2.,color);
@@ -124,6 +129,9 @@ impl Skin {
         let r=ui.interact(self.rect(x-3.,y,15.,55.),Id::new(id),Sense::click_and_drag());
         if r.double_clicked(){*value=0.;}
         if (r.dragged()||r.clicked()) && !r.double_clicked(){if let Some(pos)=r.interact_pointer_pos(){let py=(pos.y-self.origin.y)/self.scale;*value=(12.-(py-y-4.)/45.*24.).clamp(-12.,12.);}}
+        if r.has_focus(){ui.input(|i|{if i.key_pressed(egui::Key::ArrowUp){*value=(*value+0.5).min(12.);}if i.key_pressed(egui::Key::ArrowDown){*value=(*value-0.5).max(-12.);}});}
+        r.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Slider,true,format!("{id}: {value:+.1} dB")));
+        self.focus(&r,x-3.,y,15.,55.);
         self.bevel(x,y+2.,8.,51.,true);
         self.line(x+4.,y+5.,x+4.,y+49.,self.theme.accent.gamma_multiply(0.5));
         self.line(x-1.,y+27.,x+9.,y+27.,self.theme.text.gamma_multiply(0.45));
@@ -146,6 +154,7 @@ impl Skin {
     }
     fn transport_button(&self,ui:&egui::Ui,id:&str,x:f32,y:f32,w:f32,h:f32,kind:Icon,compact:bool,tip:&str)->Response {
         let r=ui.interact(self.rect(x,y,w,h),Id::new(id),Sense::click());
+        r.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,true,tip));
         let down=r.is_pointer_button_down_on();
         if compact{self.control_face(x,y,w,h,down,r.hovered(),false);}else{
             self.metal(x,y,w,h,down);

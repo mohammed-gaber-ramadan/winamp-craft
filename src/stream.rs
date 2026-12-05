@@ -11,7 +11,9 @@ impl Decoder {
    std::io::ErrorKind::NotFound=>format!("Missing file: {}. Use Library > Locate missing file.",path.display()),
    std::io::ErrorKind::PermissionDenied=>format!("Unreadable file: {}. Check its permissions.",path.display()),
    _=>format!("Cannot read {}: {e}",path.display())})?;}
-  let wide:Vec<u16>=url.encode_utf16().chain(Some(0)).collect();
+  // Select the HTTP byte-stream handler rather than the ASF network-source handler.
+  let resolved=if let Some(rest)=url.strip_prefix("http://"){format!("httpd://{rest}")}else if let Some(rest)=url.strip_prefix("https://"){format!("httpsd://{rest}")}else{url.to_string()};
+  let wide:Vec<u16>=resolved.encode_utf16().chain(Some(0)).collect();
   let reader=MFCreateSourceReaderFromURL(PCWSTR(wide.as_ptr()),None).map_err(|e|format!("Unsupported, corrupt or unavailable media: {}. Try another file, check the connection or install its Windows codec. {e}",path.display()))?;
   let stream=MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
   reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32,false).map_err(|e|e.to_string())?;
@@ -64,7 +66,7 @@ pub fn start(path:Option<PathBuf>,index:usize,position:f32)->Stream{
     }
    }else{
     if tx.send(Packet::Info(32.)).is_err(){return Ok(());}
-    let data=crate::audio::demo(index);for c in data[((position*88200.)as usize/2*2).min(data.len())..].chunks(2048){if tx.send(Packet::Samples(c.to_vec())).is_err(){return Ok(());}}
+    for frame in (((position*44100.)as usize).min(44100*32)..44100*32).step_by(1024){let data=crate::audio::demo_chunk(index,frame,1024);if tx.send(Packet::Samples(data)).is_err(){return Ok(());}}
    }let _=tx.send(Packet::End);Ok(())
   })();if let Err(e)=result{let _=tx.send(Packet::Error(e));}let _=MFShutdown();if com{CoUninitialize();}
  });Stream{rx,pending:Default::default(),eof:false}
@@ -73,6 +75,28 @@ pub fn start(path:Option<PathBuf>,index:usize,position:f32)->Stream{
 #[cfg(test)]
 mod tests{
  use super::*;use std::{fs::File,io::{Write,Seek,SeekFrom},time::{Duration,Instant}};
+ #[test]
+ #[ignore="Needs Windows network access: this restricted account returns WinINet 0x80072EE4. Run explicitly on a clean Windows desktop."]
+ fn http_audio_decodes_and_cancels_without_affecting_local_playback(){
+  use std::{net::TcpListener,io::{Read,Write},sync::{Arc,atomic::{AtomicBool,Ordering}}};
+  let listener=TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();listener.set_nonblocking(true).unwrap();
+  let stop=Arc::new(AtomicBool::new(false));let quit=stop.clone();
+  let worker=thread::spawn(move||{
+   // Original silent MPEG-1 Layer III frames: 128 kbps / 44.1 kHz stereo.
+   let mut wav=Vec::new();for _ in 0..100{wav.extend([255,251,144,0]);wav.extend(vec![0u8;413]);}
+   while !quit.load(Ordering::Relaxed){
+    if let Ok((mut socket,_))=listener.accept(){let _=socket.set_read_timeout(Some(Duration::from_secs(1)));let mut request=[0;4096];let _=socket.read(&mut request);let header=format!("HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",wav.len());let _=socket.write_all(header.as_bytes());if !request.starts_with(b"HEAD"){let _=socket.write_all(&wav);}}
+    else{thread::sleep(Duration::from_millis(5));}
+   }
+  });
+  let source=start(Some(format!("http://{address}/original.mp3").into()),0,0.);
+  let deadline=Instant::now()+Duration::from_secs(10);loop{assert!(Instant::now()<deadline);match source.rx.recv_timeout(Duration::from_secs(10)).unwrap(){Packet::Samples(v)=>{assert!(!v.is_empty());break;},Packet::Error(e)=>panic!("{e}"),_=>{}}}
+  drop(source);stop.store(true,Ordering::Relaxed);worker.join().unwrap();
+ }
+ #[test]fn corrupt_media_returns_an_actionable_error(){
+  let path=std::env::current_dir().unwrap().join("target/corrupt-original.wav");std::fs::write(&path,b"This is not audio").unwrap();let source=start(Some(path),0,0.);
+  loop{match source.rx.recv_timeout(Duration::from_secs(5)).unwrap(){Packet::Error(e)=>{assert!(e.contains("Unsupported")||e.contains("no playable audio"));break;},_=>{}}}
+ }
  #[test]fn two_hour_file_starts_incrementally_and_seeks_near_end(){
   let path=std::env::current_dir().unwrap().join("target/two-hour-original.wav");
   let rate=8000u32;let bytes=rate*2*7200;let mut f=File::create(&path).unwrap();

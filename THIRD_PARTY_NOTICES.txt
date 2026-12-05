@@ -1,0 +1,8 @@
+Winamp Craft
+Independent software. Not affiliated with Winamp. Themes, vector artwork, visualizers and demo audio are original implementations.
+
+Third-party Rust dependencies:
+eframe / egui (MIT OR Apache-2.0), image (MIT OR Apache-2.0), rfd (MIT), serde and serde_json (MIT OR Apache-2.0), windows-rs (MIT OR Apache-2.0).
+Transitive dependencies and exact versions are recorded in Cargo.lock.
+Dependency source packages contain their full license texts. Packaging collects these into THIRD_PARTY_LICENSES.txt.
+Windows Media Foundation, waveOut, Windows Imaging Component and system media controls are Windows components; codec availability depends on Windows installation.

@@ -1,0 +1,36 @@
+name: Windows version release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check tag matches package version
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
+          if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag must match Cargo.toml version $version" }
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - shell: pwsh
+        run: |
+          ./packaging/package.ps1
+          ./packaging/check.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-candidate
+          path: |
+            dist/*.zip
+            dist/*Setup.exe
+            dist/SHA256SUMS.txt
+      - name: Prepare unpublised draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          gh release create $env:GITHUB_REF_NAME --draft --title "Winamp Craft $env:GITHUB_REF_NAME" --notes "Windows candidate. Review VERIFICATION.md and perform the clean-machine checklist before publishing." dist/*.zip dist/*Setup.exe dist/SHA256SUMS.txt

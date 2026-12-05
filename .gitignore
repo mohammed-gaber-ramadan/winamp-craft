@@ -56,3 +56,10 @@ Desktop.ini
 *.m3u
 *.m3u8
 *.pls
+
+# Roadmap packaging and metadata cache
+/dist/
+/artwork/
+/settings.before-roadmap.json
+
+/roadmap-delivery.txt

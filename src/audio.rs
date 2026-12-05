@@ -33,11 +33,11 @@ impl Filter {
         let y=self.b[0]*x+self.z[c][0]; self.z[c][0]=self.b[1]*x-self.a[0]*y+self.z[c][1]; self.z[c][1]=self.b[2]*x-self.a[1]*y; y
     }
 }
-pub fn demo(index:usize)->Vec<f32> {
+pub fn demo_chunk(index:usize,start:usize,frames:usize)->Vec<f32> {
     let sr=44100.; let length=32.; let roots=[130.8128,146.8324,110.];
-    let mut out=Vec::with_capacity((sr*length*2.) as usize);
+    let mut out=Vec::with_capacity(frames*2);
     let notes=[0.,7.,12.,7.,3.,10.,15.,10.,5.,12.,17.,12.,3.,10.,15.,19.];
-    for i in 0..(sr*length) as usize {
+    for i in start..(start+frames).min((sr*length)as usize) {
         let t=i as f32/sr; let beat=t*2.; let step=beat.floor() as usize; let phase=beat.fract();
         let root=roots[index%3]; let f=root*2f32.powf(notes[step%16]/12.);
         let env=(-phase*5.).exp(); let tau=std::f32::consts::TAU;
@@ -108,7 +108,7 @@ fn worker(rx:mpsc::Receiver<Command>, shared:Arc<Mutex<State>>) {
         }).collect();
 
         let mut source:Option<crate::mixer::Mixer>=None;let mut location=None;let mut demo_index=0;
-        let mut filters=[Filter::default();10];let mut was_playing=false;let mut output=String::new();let mut serial=0u64;let mut gain=1.;let mut crossfade=0.;let mut device_check=std::time::Instant::now();
+        let mut filters=[Filter::default();10];let mut was_playing=false;let mut output=String::new();let mut serial=0u64;let mut gain=1.;let mut crossfade=0.;let mut device_check=std::time::Instant::now();let mut known_outputs=outputs();let mut recover=false;
         'outer:loop {
             let mut commands:Vec<_>=rx.try_iter().collect();
             if let Some(last)=commands.iter().rposition(|c|matches!(c,Command::Seek(_))){commands=commands.into_iter().enumerate().filter(|(i,c)|!matches!(c,Command::Seek(_))||*i==last).map(|(_,c)|c).collect();}
@@ -117,7 +117,7 @@ fn worker(rx:mpsc::Receiver<Command>, shared:Arc<Mutex<State>>) {
                 if let Some((p,i,pos,play))=restore{
                     waveOutReset(device);for b in &mut blocks{b.queued=false;}
                     serial+=1;source.take();location=p;demo_index=i;source=Some(crate::mixer::Mixer::new(location.clone(),i,pos));if let Some(src)=source.as_mut(){src.gain=gain;src.crossfade=crossfade;}
-                    let mut s=shared.lock().unwrap();s.loading=true;s.playing=play;s.finished=false;s.position=pos;s.duration=0.;s.error=None;filters=[Filter::default();10];
+                    let mut s=shared.lock().unwrap();s.loading=true;s.playing=play;s.finished=false;s.position=pos;s.duration=0.;s.error=None;s.transition=None;filters=[Filter::default();10];
                     continue;
                 }
                 match cmd{
@@ -138,7 +138,7 @@ fn worker(rx:mpsc::Receiver<Command>, shared:Arc<Mutex<State>>) {
                 }
             }
             if let Some(src)=source.as_mut(){src.gain=gain;src.crossfade=crossfade;src.pump();let mut s=shared.lock().unwrap();s.status=src.status.clone();s.duration=src.duration;s.loading=src.current.pending.is_empty()&&!src.current.eof;if let Some(e)=src.error.take(){s.error=Some(e);if src.current.eof&&src.current.pending.is_empty(){s.playing=false;}}}
-            if device_check.elapsed()>Duration::from_secs(1){device_check=std::time::Instant::now();if !output.is_empty()&&!outputs().contains(&output){output.clear();let position=shared.lock().unwrap().position;let ok=reopen(&mut device,&mut blocks,&format,u32::MAX);if source.is_some(){source.take();source=Some(crate::mixer::Mixer::new(location.clone(),demo_index,position));}let mut state=shared.lock().unwrap();state.error=Some(if ok{"Audio device removed. Switched to the Windows default output.".into()}else{"No audio output is available. Connect speakers or headphones and select an output.".into()});if !ok{state.playing=false;}was_playing=false;}}
+            if device_check.elapsed()>Duration::from_secs(1){device_check=std::time::Instant::now();let now_outputs=outputs();let changed=output.is_empty()&&now_outputs!=known_outputs;let removed=!output.is_empty()&&!now_outputs.contains(&output);known_outputs=now_outputs;if recover||changed||removed{recover=false;output.clear();let position=shared.lock().unwrap().position;let ok=reopen(&mut device,&mut blocks,&format,u32::MAX);if source.is_some(){source.take();source=Some(crate::mixer::Mixer::new(location.clone(),demo_index,position));}let mut state=shared.lock().unwrap();state.error=Some(if ok{"Audio device removed. Switched to the Windows default output.".into()}else{"No audio output is available. Connect speakers or headphones and select an output.".into()});if !ok{state.playing=false;}was_playing=false;}}
             let state=shared.lock().unwrap().clone();
             if state.playing!=was_playing{if state.playing{waveOutRestart(device);}else{waveOutPause(device);}was_playing=state.playing;}
             if state.playing{
@@ -155,7 +155,7 @@ fn worker(rx:mpsc::Receiver<Command>, shared:Arc<Mutex<State>>) {
                         for i in 0..count{let ch=i%2;let mut x=samples[i];if state.enabled{for f in &mut filters{x=f.run(x,ch);}}let bal=if ch==0{1.-state.balance.max(0.)}else{1.+state.balance.min(0.)};block.data[i]=(x*preamp*state.volume*bal*32767.).clamp(-32767.,32767.)as i16;}
                         block.header.length=(count*2)as u32;block.end=cursor;
                         let result=waveOutWrite(device,&mut *block.header,size);
-                        let mut s=shared.lock().unwrap();if result==0{block.queued=true;s.spectrum=spec;for i in 0..80{s.waveform[i]=samples[(i*count/80/2)*2];}}else{s.error=Some(format!("Audio output unavailable ({result}). Check Windows sound settings."));s.playing=false;}
+                        let mut s=shared.lock().unwrap();if result==0{block.queued=true;s.spectrum=spec;for i in 0..80{s.waveform[i]=samples[(i*count/80/2)*2];}}else{s.error=Some(format!("Audio output unavailable ({result}). Attempting the Windows default output."));recover=true;}
                     }
                 }
                 if source.as_ref().is_some_and(|s|s.ended())&&blocks.iter().all(|b|!b.queued){let mut s=shared.lock().unwrap();s.playing=false;s.finished=true;s.spectrum=[0.;19];}
