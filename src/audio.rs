@@ -8,7 +8,7 @@ pub struct State {
     pub spectrum: [f32;19], pub waveform: [f32;80], pub rate: u32, pub channels: u16, pub error: Option<String>,
 }
 impl Default for State { fn default()->Self { Self { playing:false,loading:false,finished:false,position:0.,duration:0.,volume:0.65,balance:0.,enabled:true,preamp:0.,bands:[0.;10],spectrum:[0.;19],waveform:[0.;80],rate:44100,channels:2,error:None } } }
-pub enum Command { Load(Option<PathBuf>,usize), Restore(Option<PathBuf>,usize,f32,bool), Pause, Stop, Seek(f32), Quit }
+pub enum Command { Load(Option<PathBuf>,usize), Restore(Option<PathBuf>,usize,f32,bool), Pause, Stop, Seek(f32), Output(String), Quit }
 pub struct Audio { pub shared: Arc<Mutex<State>>, tx: mpsc::Sender<Command> }
 impl Audio {
     pub fn new()->Self {
@@ -69,6 +69,16 @@ unsafe extern "system" {
     fn waveOutPause(out:usize)->u32;
     fn waveOutRestart(out:usize)->u32;
     fn waveOutClose(out:usize)->u32;
+    fn waveOutGetNumDevs()->u32;
+    fn waveOutGetDevCapsW(id:usize,caps:*mut WaveCaps,size:u32)->u32;
+}
+#[repr(C)]
+struct WaveCaps{manufacturer:u16,product:u16,version:u32,name:[u16;32],formats:u32,channels:u16,reserved:u16,support:u32}
+pub fn outputs()->Vec<String>{unsafe{(0..waveOutGetNumDevs()).filter_map(|i|{let mut c:WaveCaps=std::mem::zeroed();if waveOutGetDevCapsW(i as usize,&mut c,std::mem::size_of::<WaveCaps>()as u32)==0{Some(String::from_utf16_lossy(&c.name[..c.name.iter().position(|n|*n==0).unwrap_or(32)]))}else{None}}).collect()}}
+fn output_id(name:&str)->u32{outputs().iter().position(|n|n==name).map(|i|i as u32).unwrap_or(u32::MAX)}
+unsafe fn reopen(device:&mut usize,blocks:&mut[Block],format:&WaveFormat,id:u32)->bool{
+ let size=std::mem::size_of::<Header>()as u32;waveOutReset(*device);for b in blocks.iter_mut(){waveOutUnprepareHeader(*device,&mut*b.header,size);b.queued=false;}waveOutClose(*device);*device=0;
+ if waveOutOpen(device,id,format,0,0,0)!=0{return false;}for b in blocks{b.header.flags=0;waveOutPrepareHeader(*device,&mut*b.header,size);}true
 }
 struct Block { header:Box<Header>, data:Vec<i16>, queued:bool, end:usize }
 fn spectrum(samples:&[f32])->[f32;19] {
@@ -98,7 +108,7 @@ fn worker(rx:mpsc::Receiver<Command>, shared:Arc<Mutex<State>>) {
         }).collect();
 
         let mut source:Option<crate::stream::Stream>=None;let mut location=None;let mut demo_index=0;
-        let mut cursor=0;let mut filters=[Filter::default();10];let mut was_playing=false;
+        let mut cursor=0;let mut filters=[Filter::default();10];let mut was_playing=false;let mut output=String::new();let mut device_check=std::time::Instant::now();
         'outer:loop {
             let mut commands:Vec<_>=rx.try_iter().collect();
             if let Some(last)=commands.iter().rposition(|c|matches!(c,Command::Seek(_))){commands=commands.into_iter().enumerate().filter(|(i,c)|!matches!(c,Command::Seek(_))||*i==last).map(|(_,c)|c).collect();}
@@ -112,6 +122,7 @@ fn worker(rx:mpsc::Receiver<Command>, shared:Arc<Mutex<State>>) {
                 }
                 match cmd{
                     Command::Quit=>break 'outer,
+                    Command::Output(name)=>{let position=shared.lock().unwrap().position;output=name;if !reopen(&mut device,&mut blocks,&format,output_id(&output)){output.clear();let _=reopen(&mut device,&mut blocks,&format,u32::MAX);shared.lock().unwrap().error=Some("Selected output unavailable; using the Windows default output.".into());}if source.is_some(){source.take();source=Some(crate::stream::start(location.clone(),demo_index,position));cursor=(position*88200.)as usize/2*2;}was_playing=false;},
                     Command::Pause=>{if source.is_some(){let mut s=shared.lock().unwrap();s.playing=!s.playing;s.finished=false;}}
                     Command::Stop|Command::Seek(_)=>{
                         let pos=if let Command::Seek(pos)=cmd{pos.max(0.)}else{0.};
@@ -136,6 +147,7 @@ fn worker(rx:mpsc::Receiver<Command>, shared:Arc<Mutex<State>>) {
                     }
                 }
             }
+            if device_check.elapsed()>Duration::from_secs(1){device_check=std::time::Instant::now();if !output.is_empty()&&!outputs().contains(&output){output.clear();let position=shared.lock().unwrap().position;let ok=reopen(&mut device,&mut blocks,&format,u32::MAX);if source.is_some(){source.take();source=Some(crate::stream::start(location.clone(),demo_index,position));cursor=(position*88200.)as usize/2*2;}let mut state=shared.lock().unwrap();state.error=Some(if ok{"Audio device removed. Switched to the Windows default output.".into()}else{"No audio output is available. Connect speakers or headphones and select an output.".into()});if !ok{state.playing=false;}was_playing=false;}}
             let state=shared.lock().unwrap().clone();
             if state.playing!=was_playing{if state.playing{waveOutRestart(device);}else{waveOutPause(device);}was_playing=state.playing;}
             if state.playing{
