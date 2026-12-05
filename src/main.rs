@@ -1,6 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod audio;
 mod stream;
+mod library;
 mod skin;
 mod themes;
 mod presets;
@@ -15,9 +16,9 @@ use std::{path::{Path,PathBuf},time::{Duration,Instant}};
 struct Track { path:Option<PathBuf>,title:String,duration:f32,demo:usize }
 #[derive(Serialize,Deserialize)]
 #[serde(default)]
-struct Settings { volume:f32,balance:f32,bands:[f32;10],preamp:f32,eq_on:bool,shuffle:bool,repeat:bool,scale:f32,eq_visible:bool,pl_visible:bool,theme:usize,close_to_tray:bool,resume_on_launch:bool,current_track:Option<usize>,position:f32,tracks:Vec<Track> }
+struct Settings { volume:f32,balance:f32,bands:[f32;10],preamp:f32,eq_on:bool,shuffle:bool,repeat:bool,scale:f32,eq_visible:bool,pl_visible:bool,theme:usize,close_to_tray:bool,resume_on_launch:bool,current_track:Option<usize>,position:f32,folders:Vec<PathBuf>,library:Vec<library::Entry>,tracks:Vec<Track> }
 impl Default for Settings {
-    fn default()->Self{Self {volume:0.65,balance:0.,bands:[0.;10],preamp:0.,eq_on:true,shuffle:false,repeat:false,scale:2.,eq_visible:true,pl_visible:true,theme:0,close_to_tray:true,resume_on_launch:false,current_track:None,position:0.,tracks:vec![
+    fn default()->Self{Self {volume:0.65,balance:0.,bands:[0.;10],preamp:0.,eq_on:true,shuffle:false,repeat:false,scale:2.,eq_visible:true,pl_visible:true,theme:0,close_to_tray:true,resume_on_launch:false,current_track:None,position:0.,folders:Vec::new(),library:Vec::new(),tracks:vec![
         Track{path:None,title:"Winamp Craft - First Light".into(),duration:32.,demo:0},
         Track{path:None,title:"Winamp Craft - Midnight Circuit".into(),duration:32.,demo:1},
         Track{path:None,title:"Winamp Craft - Analog Days".into(),duration:32.,demo:2},
@@ -35,6 +36,7 @@ struct Player {
     on_top:bool,remaining:bool,visualizer:u8,notice:String,notice_at:Instant,
     screenshot:Option<PathBuf>,frames:u32,screenshot_requested:bool,last_height:f32,last_scale:f32,
     last_spectrum:[f32;19],rng:u64,error_seen:String,
+    library_open:bool,library_tab:usize,library_query:String,library_selected:Option<PathBuf>,scan:Option<std::sync::mpsc::Receiver<library::Scan>>,artwork:Option<(PathBuf,egui::TextureHandle)>,
     themes_open:bool,tray:Option<tray::Tray>,quitting:bool,hidden:bool,verification:Option<(u8,Instant,f32)>,
 }
 impl Player {
@@ -56,7 +58,7 @@ impl Player {
         let current=settings.current_track.filter(|i|*i<settings.tracks.len());
         let restore=current.filter(|_|screenshot.is_none()&&!verifying);
         if let Some(i)=restore{let t=&settings.tracks[i];audio.send(Command::Restore(t.path.clone(),t.demo,settings.position.max(0.),settings.resume_on_launch));}
-        Self{audio,settings,current,selected:current.or(Some(0)),loaded:restore.is_some(),scroll:0,menu:false,presets:std::env::args().any(|a|a=="--show-presets"),help:false,jump:false,query:String::new(),shade:false,on_top:false,remaining:false,visualizer:0,notice:"L: OPEN MUSIC  |  X: PLAY DEMO".into(),notice_at:Instant::now(),screenshot,frames:0,screenshot_requested:false,last_height:0.,last_scale:0.,last_spectrum:[0.;19],rng:1796392109,error_seen:String::new(),themes_open:std::env::args().any(|a|a=="--show-themes"),tray,quitting:false,hidden:false,verification:if verifying{Some((0,Instant::now(),0.))}else{None}}
+        Self{audio,settings,current,selected:current.or(Some(0)),loaded:restore.is_some(),scroll:0,menu:false,presets:std::env::args().any(|a|a=="--show-presets"),help:false,jump:false,query:String::new(),shade:false,on_top:false,remaining:false,visualizer:0,notice:"L: OPEN MUSIC  |  X: PLAY DEMO".into(),notice_at:Instant::now(),screenshot,frames:0,screenshot_requested:false,last_height:0.,last_scale:0.,last_spectrum:[0.;19],rng:1796392109,error_seen:String::new(),library_open:false,library_tab:0,library_query:String::new(),library_selected:None,scan:None,artwork:None,themes_open:std::env::args().any(|a|a=="--show-themes"),tray,quitting:false,hidden:false,verification:if verifying{Some((0,Instant::now(),0.))}else{None}}
     }
     fn tell(&mut self,s:impl Into<String>){self.notice=s.into();self.notice_at=Instant::now();}
     fn play(&mut self,index:usize) {
@@ -91,8 +93,9 @@ impl Player {
                 }
             }else{self.tell("COULD NOT READ THIS PLAYLIST");}
         }else if ["mp3","wav","flac","m4a","aac","wma","aiff","aif","ogg"].contains(&ext.as_str()){
-            let title=path.file_stem().unwrap_or_default().to_string_lossy().to_string();
-            self.settings.tracks.push(Track{path:Some(path),title,duration:0.,demo:0});
+            let e=library::read(&path,&settings_path().parent().unwrap().join("artwork"));
+            self.settings.tracks.push(Track{path:Some(path.clone()),title:e.title.clone(),duration:e.duration,demo:0});
+            if !self.settings.library.iter().any(|v|v.path==path){self.settings.library.push(e);}
         }else{self.tell("CHOOSE AN AUDIO FILE OR M3U PLAYLIST");}
     }
     fn open_files(&mut self) {
@@ -101,8 +104,59 @@ impl Player {
             if self.settings.tracks.len()>start {self.selected=Some(start);self.scroll=start.saturating_sub(5);self.tell("ADDED MUSIC - DOUBLE-CLICK TO PLAY");}
         }
     }
+    fn start_scan(&mut self){if self.scan.is_none(){let cache=settings_path().parent().unwrap().join("artwork");self.scan=Some(library::scan(self.settings.folders.clone(),cache));self.tell("SCANNING MUSIC FOLDERS...");}}
     fn open_folder(&mut self){
-        if let Some(path)=rfd::FileDialog::new().set_title("Add a music folder").pick_folder(){let mut paths=Vec::new();collect_audio(&path,&mut paths,0);paths.sort();let start=self.settings.tracks.len();for path in paths{self.add_path(path,0);}if start<self.settings.tracks.len(){self.selected=Some(start);self.tell("MUSIC FOLDER ADDED");}}
+        if let Some(path)=rfd::FileDialog::new().set_title("Add a music library folder").pick_folder(){if !self.settings.folders.contains(&path){self.settings.folders.push(path);}self.library_open=true;self.start_scan();}
+    }
+    fn library_poll(&mut self){
+        if let Some(result)=self.scan.as_ref().and_then(|rx|rx.try_recv().ok()){
+            self.scan=None;let moves=library::reconcile(&mut self.settings.library,result.entries);
+            for t in &mut self.settings.tracks{if let Some(path)=t.path.as_mut(){if let Some((_,new))=moves.iter().find(|(old,_)|old==path){*path=new.clone();}if let Some(e)=self.settings.library.iter().find(|e|&e.path==path){t.title=e.title.clone();t.duration=e.duration;}}}
+            self.tell(format!("Library: {} tracks; {} relinked. {}",self.settings.library.len(),moves.len(),result.warnings.join("; ")));self.save_settings();
+        }
+    }
+    fn library_dialog(&mut self,ctx:&egui::Context){
+        if !self.library_open{return;}let mut open=true;let mut enqueue=None;let mut locate=None;
+        egui::Window::new("Music library").open(&mut open).default_width(475.).default_height(490.).show(ctx,|ui|{
+            ui.horizontal(|ui|{if ui.button("Add folder").clicked(){self.open_folder();}if ui.add_enabled(self.scan.is_none(),egui::Button::new("Rescan folders")).clicked(){self.start_scan();}if self.scan.is_some(){ui.spinner();ui.label("Scanning in background");}});
+            for folder in &self.settings.folders{ui.small(folder.display().to_string());}
+            ui.horizontal(|ui|{for(i,name)in ["Tracks","Artists","Albums","Genres"].iter().enumerate(){if ui.selectable_label(self.library_tab==i,*name).clicked(){self.library_tab=i;self.library_query.clear();}}});
+            ui.label("Search library");ui.text_edit_singleline(&mut self.library_query);
+            let query=self.library_query.to_lowercase();
+            if self.library_tab>0{
+                let groups:std::collections::BTreeSet<String>=self.settings.library.iter().map(|e|match self.library_tab{1=>&e.artist,2=>&e.album,_=>&e.genre}).filter(|s|!s.is_empty()&&(query.is_empty()||s.to_lowercase().contains(&query))).cloned().collect();
+                egui::ScrollArea::horizontal().max_height(60.).show(ui,|ui|{ui.horizontal_wrapped(|ui|{for name in groups{if ui.button(&name).clicked(){self.library_query=name;}}});});
+            }
+            let filtered:Vec<_>=self.settings.library.iter().enumerate().filter(|(_,e)|format!("{} {} {} {}",e.title,e.artist,e.album,e.genre).to_lowercase().contains(&query)).map(|(i,_)|i).collect();
+            ui.label(format!("{} tracks",filtered.len()));
+            egui::ScrollArea::vertical().max_height(240.).show(ui,|ui|{
+                for i in filtered{
+                    let e=&self.settings.library[i];let label=format!("{}{}  •  {}  •  {}  {}",if e.missing{"Missing: "}else{""},e.title,if e.artist.is_empty(){"Unknown artist"}else{&e.artist},if e.album.is_empty(){"Unknown album"}else{&e.album},time(e.duration));
+                    let response=ui.selectable_label(self.library_selected.as_ref()==Some(&e.path),label).on_hover_text(e.path.display().to_string());
+                    if response.clicked(){self.library_selected=Some(e.path.clone());}
+                    if response.double_clicked(){enqueue=Some(i);}
+                }
+            });
+            if let Some(i)=self.settings.library.iter().position(|e|self.library_selected.as_ref()==Some(&e.path)){
+                let e=&self.settings.library[i];ui.separator();ui.label(format!("{} • Track {} • {}",e.title,e.number,if e.genre.is_empty(){"Unknown genre"}else{&e.genre}));
+                if let Some(path)=&e.artwork{
+                    if self.artwork.as_ref().map(|(p,_)|p)!=Some(path){
+                        self.artwork=std::fs::read(path).ok().and_then(|b|image::load_from_memory(&b).ok()).map(|img|{let img=img.thumbnail(160,160).to_rgba8();let color=egui::ColorImage::from_rgba_unmultiplied([img.width()as usize,img.height()as usize],img.as_raw());(path.clone(),ctx.load_texture("album-art",color,egui::TextureOptions::LINEAR))});
+                    }
+                    if let Some((_,texture))=&self.artwork{ui.image((texture.id(),Vec2::splat(80.)));}
+                }else{ui.colored_label(Color32::from_rgb(230,185,65),"♫  WINAMP CRAFT");}
+                ui.horizontal(|ui|{if ui.button("Add to queue").clicked(){enqueue=Some(i);}if ui.button("Locate missing file").clicked(){locate=Some(i);}});
+            }
+        });
+        self.library_open=open;
+        if let Some(i)=enqueue{let e=&self.settings.library[i];self.settings.tracks.push(Track{path:Some(e.path.clone()),title:e.title.clone(),duration:e.duration,demo:0});self.tell("ADDED TO QUEUE");}
+        if let Some(i)=locate{
+            if let Some(path)=rfd::FileDialog::new().set_title("Locate the original audio file").pick_file(){
+                let old=self.settings.library[i].path.clone();let fresh=library::read(&path,&settings_path().parent().unwrap().join("artwork"));
+                if !self.settings.library[i].fingerprint.is_empty()&&fresh.fingerprint!=self.settings.library[i].fingerprint{self.tell("The selected file does not match. Choose the original file.");}
+                else{for t in &mut self.settings.tracks{if t.path.as_ref()==Some(&old){t.path=Some(path.clone());}}self.settings.library[i]=fresh;self.library_selected=Some(path);self.save_settings();}
+            }
+        }
     }
     fn save_playlist(&mut self){
         if let Some(path)=rfd::FileDialog::new().set_title("Save playlist").add_filter("M3U playlist",&["m3u"]).set_file_name("Winamp Craft.m3u").save_file(){
@@ -259,12 +313,14 @@ impl Player {
         for i in 0..3{s.line(265.+i as f32*2.,y+111.,270.,y+106.+i as f32*2.,LIGHT);}
     }
     fn dialogs(&mut self,ctx:&egui::Context) {
+        self.library_dialog(ctx);
         if self.menu {
             let mut open=true;
             egui::Window::new("Winamp Craft").id(Id::new("player-menu")).open(&mut open).resizable(false).collapsible(false).default_width(285.).show(ctx,|ui|{
                 if ui.button("Open music filesâ€¦                 L").clicked(){self.open_files();self.menu=false;}
                 if ui.button("Add a music folderâ€¦").clicked(){self.open_folder();self.menu=false;}
                 if ui.button("Save playlistâ€¦               Ctrl+S").clicked(){self.save_playlist();self.menu=false;}
+                if ui.button("Music library...").clicked(){self.library_open=true;self.menu=false;}
                 ui.separator();
                 if ui.button("Themes (10)...").clicked(){self.themes_open=true;self.menu=false;}
                 if ui.button("Equalizer presets (18)...").clicked(){self.presets=true;self.menu=false;}
@@ -423,6 +479,7 @@ impl Player {
 impl eframe::App for Player {
     fn update(&mut self,ctx:&egui::Context,_frame:&mut eframe::Frame) {
         self.frames+=1;
+        self.library_poll();
         if self.frames%300==0{self.save_settings();}
         let actions:Vec<_>=self.tray.as_ref().map(|tray|tray.events.try_iter().collect()).unwrap_or_default();
         for action in actions {match action {
