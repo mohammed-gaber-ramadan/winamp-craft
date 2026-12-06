@@ -1,59 +1,91 @@
-# Karaoke verification — Windows, 2026-12-06
+# Karaoke enhancement verification — Windows, 2026-12-06
 
-Branch: feature/karaoke-vocal-control, created from clean local main (d03bbc9237baf07a7c0e4a87ab3c0f0dd22f3afb). No unrelated uncommitted changes were present. No merge or publication is part of this delivery. Use git log -1 on the feature branch for its final commit.
+Branch: **feature/karaoke-vocal-control**, starting at 7d9881ac594c683577f1f24b2f258baa40a30c33. The only pre-existing worktree change was the two-line PowerShell 5.1 quoting fix in karaoke-setup.ps1; both corrected command forms are preserved. No merge, push, tag, package publication or release was performed. The final response gives the delivery commit; git log -1 on this branch identifies it.
 
-## Hardware and actual backend
+## Delivered behavior
 
-Observed: Intel Core i7-10870H @ 2.20 GHz, NVIDIA GeForce RTX 3070 Laptop GPU, 8192 MiB VRAM, driver 617.14 (nvidia-smi).
-Native mixing/output and generated-fixture tests ran on CPU through Windows Media Foundation / waveOut.
+Automatic background cache discovery on current-track changes and Karaoke opening; distinct Prepare track and forced Reprocess actions; Original, Reduced Vocals and Instrumental with percentage slider; persistent visible mode above the title; background progress/cancel/retry and completion notice; reusable verified CPU installation discovery; explicit per-user CPU/optional NVIDIA setup with transactional activation; same-name/manual local LRC loading, native Arabic/English shaping, highlighting, scroll and click-to-seek.
 
-**No actual separation inference backend ran.** Installed Python is 3.14.3 and has no torch, demucs or numpy. The Python 3.11 shim points to a missing installation. Direct package/network access fails with WinError 10013; the Craft Anything package command returns "MCP tool call requires approval, but approval policy is never". Installing the optional runtime/model and testing inference on either CPU or the visible RTX 3070 could not be completed in this builder.
+The embedded Demucs separation worker remains byte-identical to the previous commit. Its FNV adapter identity is **9a68cb6cd9af5489**, matching the existing cache on this PC. Progress/display changes therefore do not unnecessarily invalidate previously prepared compatible tracks.
 
-The implemented adapter has a forced CPU path, automatic CUDA selection and runtime-error fallback to CPU. Those model paths are implemented but **not runtime-verified**. No claim of audible singer removal or RTX acceleration is made.
+## Hardware and runtime actually observed
 
-## Test material and quality
+- Intel Core i7-10870H CPU @ 2.20 GHz (current Windows hardware registry).
+- NVIDIA GeForce RTX 3070 Laptop GPU, 8192 MiB, driver 617.14 (nvidia-smi).
+- Existing app/target/debug/karaoke-runtime: Python 3.11.18, torch 2.5.1+cpu, Demucs 4.0.1; CUDA unavailable in this CPU runtime.
+- Existing app/target/debug/karaoke-models/955717e8.th: 84,141,911 bytes.
+- Verified checkpoint SHA256: 8726E21A993978C7BA086D3872E7608D7D5BFCA646CA4ACA459FFDA844FAA8B4.
 
-No authorized real songs were supplied in project attachments/inbox. We used first-party generated WAV and float32 fixtures: a 440 Hz stand-in voice plus a 220 Hz accompaniment, including filenames such as "Arabic English 123 - تجربة.wav", "تجربة English 456.wav", and "English العربية 789.wav". They test Unicode paths, frame synchronization, gain, playback and file handling; they contain no Arabic or English singing.
+The release executable reused this debug CPU runtime, loaded/validated the full model and performed **actual Demucs CPU inference**. This supersedes the previous report's unavailable-runtime result.
 
-Original, 30% vocals and Instrumental are numerically checked against the known isolated fixture samples. Both channels match and seeking retains exact fixture frame count. Native Windows output exercises the same controls. **Listening to Arabic and English real songs, audible reduction, vocal bleed and lost instrumental detail are unverified**. Reverb/backing vocals and instrument attenuation remain possible limitations of source separation.
+## Test material and measured timing
 
-## Verification results
+Two first-party, locally generated eight-second stereo test tracks were created under ignored app/target/karaoke-media:
+
+| Track | Format | Actual processing | Preparation | Final process-restart cache lookup |
+| --- | --- | --- | --- | --- |
+| English test.wav | PCM WAV, 44.1 kHz stereo | CPU; automatic-GPU request exercised CPU fallback | 16.94 s | 0.213 s |
+| Arabic English 123 - تجربة.mp3 | MP3, 192 kbps | CPU | 16.50 s | 0.193 s |
+
+These signals contain a modulated harmonic stand-in voice and accompaniment. **They are not Arabic/English speech or singing.** Their same-name LRC files contain original English, Arabic, mixed-language and numbered text at known timestamps. They verify paths, formats, real model invocation, synchronized stem playback and lyric mechanics; they do not establish vocal separation quality on language recordings.
+
+An earlier independent CPU cancellation/retry run completed successfully; the native GUI acceptance also canceled during actual inference, retried and completed. There is no GPU timing to compare.
+
+Timing JSON files are in target/karaoke-media (english-final-first.json, mixed-final-first.json, english-final-restarted.json, mixed-final-restarted.json). Cache manifest modification times were unchanged across the final cache-only process restarts. Each restart command refuses to prepare on a miss, so these passes cannot silently rerun separation.
+
+## Actual checks
 
 | Check | Result |
 | --- | --- |
-| Windows release build, build.cmd --release --offline | PASS; initial COM HRESULT compile error corrected |
-| Existing regressions plus new Karaoke tests | PASS: 20 passed, 0 failed, 1 pre-existing network test ignored |
-| Fixture mixing at full/reduced/zero vocals, seek synchronization | PASS |
-| Native Karaoke pause, resume, seek, Stop, Original switching and position retention | PASS |
-| Track changes and rejecting stale prepared stems | PASS |
-| Background subprocess cancellation, partial-file cleanup and retry | PASS |
-| Cache reuse without rerunning processor; source/model content invalidation; corrupt stem rejection | PASS |
-| Source or model changes during processing | PASS: detected before committing cache output |
-| Missing model/runtime, unsupported/corrupt source, failed processor | PASS; actionable errors |
-| Missing playback stem falls back to Original with playback continuing | PASS |
-| Original source files | Read-only; Clear test confirms source remains |
-| Existing audio-smoke-test | PASS: playback, spectrum, pause/seek/resume/stop |
-| Existing roadmap-smoke-test | PASS: native two-hour playback, seek, restore, output switching, missing-file errors |
-| Existing feature-smoke-test and GUI launch | PASS; actual Shell_NotifyIcon registration explicitly SKIPPED by restricted account |
-| Portable and Windows installer build / isolated install-upgrade-uninstall | PASS; Karaoke guide and optional setup script included |
-| Python adapter and PowerShell setup syntax | PASS |
-| Screenshot | PASS: target/karaoke-final.png captured and visually inspected; initial destination shots/karaoke.png was not writable |
-| UI responsiveness under real model load | UNVERIFIED; processing/hash/decode run on a background thread, but model runtime is unavailable |
-| Actual CPU and RTX 3070 separation inference | SKIPPED: dependencies/model unavailable and installation blocked |
-| Real Arabic/English song listening and separation quality | SKIPPED: no authorized recordings or runnable model |
-| rebuild_check | REQUESTED; timed_out after two minutes. Tool says the running build took the check but had not completed; no fresh passing result available at report time |
+| Windows release build: build.cmd --release --offline | PASS; final executable refreshed locally |
+| Regression suite: check.cmd --offline -- --test-threads=1 | PASS: 26 passed, 0 failed, 1 pre-existing network test ignored |
+| Actual CPU model inference on WAV and mixed-name MP3 | PASS; outputs have exact synchronized frame counts |
+| Separate process restart, automatic lookup, Instrumental from cache | PASS on both formats; also observed in native GUI with Karaoke closed |
+| Existing cache compatibility | Original worker bytes/adapter key preserved; current pre-existing cache prefix matches |
+| Source/model content invalidation, same-size source edits, damaged stems | PASS in regression fixtures; content keys change and damaged data is rejected |
+| Source/model changes during processing or before UI consumes completion | PASS; invalid results cannot attach |
+| All modes, 30% and zero-vocal numerical mix, seek | PASS on known-stem fixtures; actual-model native checks also passed |
+| Position, pause/resume, volume, EQ during mode switches | PASS on both actual-model tracks and native regression |
+| GUI: close Karaoke during actual preparation, reopen for status, cancel, retry | PASS; original playback advanced while the panel was closed |
+| GUI completion preserves Original, paused state and position | PASS |
+| End-of-last-track preparation | Fixed: preparation is tied to current track identity rather than the playing/loaded flag |
+| English/Arabic/mixed LRC highlighting, seek and paused clock | PASS on both native test tracks; Arabic rendering visually inspected |
+| LRC repeat tags, offsets, invalid timestamps | PASS in parser regression; missing/invalid lyrics remain independent of playback |
+| CPU runtime reuse and full model verification | PASS from the release build |
+| Missing runtime validation, cancellation and retry with existing CPU | PASS in setup regression |
+| Older automatic-GPU preference with CPU-only runtime | PASS; verification reports CPU fallback and keeps CPU usable |
+| Clear cache preserves originals and rejects custom locations containing source/unrelated files | PASS |
+| PowerShell 5.1 parser and existing fixed quoting | PASS; actual setup reached dependency installation |
+| Python worker/verifier syntax | PASS |
+| Existing audio smoke check | PASS |
+| Existing two-hour playback/seek/restore/output smoke check | PASS; startup 869 ms |
+| Existing feature/native window lifecycle smoke check | PASS; actual Shell_NotifyIcon registration remains explicitly skipped by the restricted account |
+| Native app launch and screenshots | PASS; final screenshot launches exited 0 |
+| rebuild_check, requested with two-minute wait | **TIMED OUT**, not a passing result; tool says the running build accepted the check and automatic checking follows turn completion |
 
-## Timing
+The native GUI acceptance report is target/release/karaoke-ui-check.txt. GUI acceptance is isolated through explicit screenshot/test flags and never saves the person's collection or preferences. CLI --karaoke-check similarly uses isolated state.
 
-Measured on this Windows hardware with a one-second generated fixture and a deliberately labeled **fixture processor**, not Demucs:
-first background decode/subprocess/cache preparation **546.076 ms**; full validated cache reuse **2.4817 ms**.
-These numbers measure orchestration only, not model performance. Actual first-time separation and cached startup for full Arabic/English songs remain unmeasured.
+## Setup tests and exact blockers
 
-Native existing two-hour playback startup: 1.651209 s. Screenshot launch rendered successfully. User settings SHA256 remained 33BCF96CF4D30D2B0A7DDDC7C2E61550AAFCFAC82609CE2A85BE378F1BD80987 through the final verification.
+**First-run attempt:** the setup script found no launcher-provided Python 3.11 and reached “Downloading private Python (about 20 MiB).” The HTTPS request to the official Python NuGet package failed with HttpRequestException / “An error occurred while sending the request.” See target/first-run-setup-test.log. A successful clean-machine download/install is therefore **not verified**.
+
+**Optional GPU attempt:** a separate target/gpu-setup-test runtime was created, preserving the working CPU environment. Fetching torch==2.5.1 from https://download.pytorch.org/whl/cu121 failed on each retry with **WinError 10013: An attempt was made to access a socket in a way forbidden by its access permissions**. Pip then reported no matching distribution because no index connection succeeded. See target/gpu-setup-test.log. This is a network restriction, not proof that RTX 3070 is incompatible. No CUDA inference or CPU/GPU benchmark comparison is claimed.
+
+**Recovery:** subsequent existing-CPU validation and actual processing passed. Missing/canceled validation and retry are covered by the real-runtime setup regression. New installation directories and backend activation are separate, so optional GPU failures cannot overwrite CPU files. Successful network installation and cross-update activation of a newly downloaded per-user environment remain clean-machine acceptance items.
+
+**Language recordings:** no authorized real Arabic/English vocal recordings were selected for this run. A local Windows speech-generation attempt was denied (Arabic HRESULT 0x80045040; English E_ACCESSDENIED); the connected command tool's automatic approval review also rejected speech generation because the session policy is “never.” We used owned generated signals instead and make no real-language listening claim.
+
+## Screenshots and preserved state
+
+- [Karaoke controls and English lyrics](target/karaoke-controls.png)
+- [Arabic/mixed lyrics and highlighted Instrumental](target/karaoke-arabic-lyrics.png)
+- [Restarted cached Instrumental with the panel closed](target/karaoke-cached-instrumental.png)
+- [First-use setup action and size estimate](target/karaoke-first-use.png)
+
+The original settings.json SHA256 stayed **33BCF96CF4D30D2B0A7DDDC7C2E61550AAFCFAC82609CE2A85BE378F1BD80987**. Diagnostic source bytes were checked before/after processing and remained unchanged. Test media, LRC fixtures, caches, logs and screenshots are under ignored target/; no audio or LRC is tracked by Git. Existing packaging uses an explicit payload allowlist that excludes these directories and media. No new release package was published.
+
+Final locally refreshed app/Winamp Craft.exe SHA256: **A0B15C1315BCA9DF0A01853D96508FBE80EFE7F9A241AAAD72D8D9231F6501E5**.
 
 ## Remaining acceptance
 
-Run karaoke-setup.ps1 with Python 3.11 on an internet-enabled Windows desktop, choose CPU then CUDA, and prepare at least one authorized Arabic and English song. Record ready-message backend/device and first/cache times. Listen at Original, reduced vocals and Instrumental, including reverb/backing vocals and instrumental detail, and check UI responsiveness during actual inference. Re-run the Windows commands above. This is required before treating separation quality and CPU/RTX inference as accepted.
-
-KARAOKE.md documents installation, estimated download sizes, source protection, cache behavior and the decision to bundle no model/runtime. Karaoke currently supports local tracks up to 20 minutes. There are no synced lyrics.
-Final release executable (also copied to app/Winamp Craft.exe) SHA256: 26C4A020E3E648106B988688B76A524B85C443D3170DE92973A168AFC1129D2A. Final GUI launch exit 0; final portable/installer payload checks passed. Saved settings hash matched the value above.
+Test authorized Arabic and English sung recordings for audible reduction, vocal bleed and lost instrumental detail. Complete CPU/GPU downloads on a network-enabled Windows account, verify cancel/retry during a large transfer, validate a newly installed per-user runtime across debug/release and an app update, and benchmark CPU versus CUDA on the same track/model. Confirm the asynchronous rebuild_check outcome and real tray registration. Current local separation remains limited to supported non-DRM files up to 20 minutes; backing vocals/reverb may remain.

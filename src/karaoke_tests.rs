@@ -230,7 +230,9 @@ fn preparation_cancels_retries_and_rejects_track_changes() {
     karaoke.config = config.clone();
     karaoke.track(Some(stems.source.clone()));
     let (tx, rx) = mpsc::channel();
+    karaoke.cancel();
     karaoke.job = Some(Job {
+        origin: (karaoke.target.clone(), karaoke.config.model.clone(), stamp(&stems.source), stamp(&karaoke.config.model)),
         cancel: Arc::new(AtomicBool::new(false)),
         rx,
     });
@@ -390,4 +392,73 @@ fn source_or_model_changes_during_processing_are_rejected_before_cache_commit() 
             .contains("changed during preparation"));
         assert!(fs::read_dir(&config.cache).unwrap().next().is_none());
     }
+}
+
+#[test]
+fn automatic_cache_discovery_survives_restart_and_preserves_selected_mode() {
+    let root=workspace("automatic-cache");
+    let stems=fixture(&root,"English العربية 123.wav",1);
+    let config=Config{python:python(),model:root.join("955717e8.th"),cache:root.join("cache"),cpu:true};
+    fs::write(&config.model,b"fixture").unwrap();
+    let (tx,_)=mpsc::channel();
+    prepare_with_worker(&stems.source,&config,&AtomicBool::new(false),&tx,FIXTURE_WORKER).unwrap();
+    for mode in [Mode::Original,Mode::Reduced,Mode::Instrumental] {
+        // A new controller has no in-memory result. Lookup must not invoke Python.
+        let mut k=Karaoke::default();k.config=config.clone();k.config.python=root.join("cannot-run.exe");k.mode=mode;
+        let start=Instant::now();k.track(Some(stems.source.clone()));
+        assert!(start.elapsed()<Duration::from_millis(50));
+        wait(||{k.poll();!k.busy()});assert!(k.ready.is_some());assert_eq!(k.mode,mode);assert!(k.message.contains("Cached"));
+        k.lookup();wait(||{k.poll();!k.busy()});assert_eq!(k.mode,mode);
+        // Explicit Reprocess bypasses the valid cache and reports the missing processor.
+        k.reprocess();wait(||{k.poll();!k.busy()});assert!(k.message.contains("Missing Karaoke Python"));assert_eq!(k.mode,mode);
+    }
+}
+#[test]
+fn forced_reprocessing_bypasses_cache_and_keeps_previous_result_on_failure() {
+    let root=workspace("reprocess");
+    let stems=fixture(&root,"Reprocess.wav",1);
+    let config=Config{python:python(),model:root.join("955717e8.th"),cache:root.join("cache"),cpu:true};
+    fs::write(&config.model,b"fixture").unwrap();let (tx,_)=mpsc::channel();
+    prepare_with_worker(&stems.source,&config,&AtomicBool::new(false),&tx,FIXTURE_WORKER).unwrap();
+    let error=prepare_with_worker_mode(&stems.source,&config,&AtomicBool::new(false),&tx,"raise RuntimeError('forced reprocess ran')",true).unwrap_err();
+    assert!(error.contains("forced reprocess ran"));
+    let cache_key=key(&stems.source,&config.model,&AtomicBool::new(false)).unwrap();
+    assert!(cached(&config.cache.join(&cache_key),&cache_key,&stems.source,&AtomicBool::new(false)).is_some());
+}
+#[test]
+fn cache_completion_is_rejected_if_source_changes_before_ui_poll() {
+    let root=workspace("late-change");let stems=fixture(&root,"Track.wav",1);
+    let model=root.join("955717e8.th");fs::write(&model,b"fixture").unwrap();
+    let mut k=Karaoke::default();k.config.model=model.clone();k.target=Some(stems.source.clone());
+    let (tx,rx)=mpsc::channel();k.job=Some(Job{origin:(k.target.clone(),model.clone(),stamp(&stems.source),stamp(&model)),cancel:Arc::new(AtomicBool::new(false)),rx});
+    tx.send(Event::Ready(stems.clone(),"late".into())).unwrap();
+    fs::write(&model,b"changed").unwrap();k.poll();assert!(k.ready.is_none());assert!(!k.busy());
+}
+#[test]
+fn existing_cpu_runtime_is_verified_and_recovers_from_failed_validation() {
+    let mut config=Config::default();
+    config.cpu=true;config.cache=workspace("setup-verification");
+    if !config.python.is_file()||!config.model.is_file(){println!("SKIP: optional real CPU installation not present");return;}
+    let mut setup=crate::karaoke_setup::Setup::default();
+    let mut missing=config.clone();missing.python=config.cache.join("missing.exe");
+    setup.verify(&missing);wait(||{setup.poll();!setup.busy()});assert!(!setup.verified);assert!(setup.details.contains("missing"));
+    setup.verify(&config);assert!(setup.busy());setup.cancel();assert!(!setup.busy());assert!(!setup.verified);
+    setup.verify(&config);
+    let start=Instant::now();
+    while setup.busy(){setup.poll();assert!(start.elapsed()<Duration::from_secs(60));thread::sleep(Duration::from_millis(10));}
+    assert!(setup.verified,"{}",setup.message);let completed=setup.completed.take().unwrap();assert_eq!(completed.python,config.python);assert!(completed.cpu);
+    // An older saved automatic-GPU preference remains usable with a CPU-only runtime.
+    config.cpu=false;setup.verify(&config);
+    let start=Instant::now();while setup.busy(){setup.poll();assert!(start.elapsed()<Duration::from_secs(60));thread::sleep(Duration::from_millis(10));}
+    assert!(setup.verified,"{}",setup.details);
+    let completed=setup.completed.take().unwrap();
+    if completed.cpu { assert!(setup.message.contains("CPU fallback")); }
+}
+
+#[test]
+fn clear_rejects_original_media_or_unrelated_files_in_custom_cache() {
+    let root=workspace("clear-safety");let stems=fixture(&root,"Original.wav",1);
+    let mut k=Karaoke::default();k.config.cache=root.clone();k.target=Some(stems.source.clone());
+    assert!(k.clear().unwrap_err().contains("original track"));assert!(stems.source.is_file());
+    k.target=None;assert!(k.clear().unwrap_err().contains("unrelated files"));assert!(stems.source.is_file());
 }

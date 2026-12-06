@@ -31,7 +31,7 @@ pub struct Config {
 }
 impl Default for Config {
     fn default() -> Self {
-        let base = crate::app_dir();
+        let base = crate::karaoke_setup::discover();
         Self {
             python: std::env::var_os("WINAMP_KARAOKE_PYTHON")
                 .map(PathBuf::from)
@@ -39,11 +39,11 @@ impl Default for Config {
             model: std::env::var_os("WINAMP_KARAOKE_MODEL")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| base.join("karaoke-models/955717e8.th")),
-            cache: std::env::var_os("LOCALAPPDATA")
+            cache: std::env::var_os("WINAMP_KARAOKE_CACHE").map(PathBuf::from).unwrap_or_else(|| std::env::var_os("LOCALAPPDATA")
                 .map(PathBuf::from)
-                .unwrap_or(base)
-                .join("Winamp Craft/karaoke-cache"),
-            cpu: false,
+                .unwrap_or_else(crate::app_dir)
+                .join("Winamp Craft/karaoke-cache")),
+            cpu: true,
         }
     }
 }
@@ -57,8 +57,16 @@ pub enum Event {
     Progress(f32, String),
     Ready(Stems, String),
     Error(String),
+    Missing,
+
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Mode { #[default] Original, Reduced, Instrumental }
+impl Mode {
+    pub fn label(self) -> &'static str { match self { Self::Original=>"Original", Self::Reduced=>"Reduced Vocals", Self::Instrumental=>"Instrumental" } }
 }
 struct Job {
+    origin: (Option<PathBuf>, PathBuf, Stamp, Stamp),
     cancel: Arc<AtomicBool>,
     rx: mpsc::Receiver<Event>,
 }
@@ -69,7 +77,8 @@ pub struct Karaoke {
     pub progress: f32,
     stamp: Option<(Stamp, Stamp)>,
     pub level: f32,
-    pub original: bool,
+    pub mode: Mode,
+    pub notification: Option<String>,
     pub target: Option<PathBuf>,
     job: Option<Job>,
 }
@@ -82,7 +91,8 @@ impl Default for Karaoke {
             message: "Prepare a local song to adjust its vocals.".into(),
             progress: 0.,
             level: 0.5,
-            original: true,
+            mode: Mode::Original,
+            notification: None,
             target: None,
             job: None,
         }
@@ -110,15 +120,36 @@ impl Karaoke {
             self.target = path;
             self.ready = None;
             self.stamp = None;
-            self.original = true;
             self.progress = 0.;
-            self.message = "Prepare a local song to adjust its vocals.".into();
+            self.message = "Prepare track".into();
+            self.lookup();
         }
     }
-    pub fn prepare(&mut self) {
+    pub fn prepare(&mut self) { self.start(false); }
+    pub fn reprocess(&mut self) { self.start(true); }
+    pub fn lookup(&mut self) {
+        if self.busy() { return; }
+        let Some(path) = self.target.clone() else { return; };
+        let config = self.config.clone();
+        let (tx, rx) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = cancel.clone();
+        self.progress = 0.;
+        self.message = "Checking Karaoke cache…".into();
+        self.job = Some(Job { origin: (self.target.clone(), self.config.model.clone(), self.target.as_deref().and_then(stamp), stamp(&self.config.model)), cancel, rx });
+        thread::spawn(move || {
+            let found = (|| {
+                let before = (stamp(&path), stamp(&config.model));
+                let key = key(&path, &config.model, &stop).ok()?;
+                let result = cached(&config.cache.join(&key), &key, &path, &stop)?;
+                if before != (stamp(&path), stamp(&config.model)) || stop.load(Ordering::Relaxed) { return None; }
+                Some(result)
+            })();
+            let _ = tx.send(match found { Some((s,m))=>Event::Ready(s,format!("Karaoke ready · {m}")),None=>Event::Missing });
+        });
+    }
+    fn start(&mut self, force: bool) {
         self.cancel();
-        self.ready = None;
-        self.stamp = None;
         self.progress = 0.;
         let Some(path) = self.target.clone() else {
             self.message = "Open and play a local music file first.".into();
@@ -129,9 +160,9 @@ impl Karaoke {
         let stop = cancel.clone();
         let config = self.config.clone();
         self.message = "Checking source and model...".into();
-        self.job = Some(Job { cancel, rx });
+        self.job = Some(Job { origin: (self.target.clone(), self.config.model.clone(), self.target.as_deref().and_then(stamp), stamp(&self.config.model)), cancel, rx });
         thread::spawn(move || {
-            if let Err(e) = prepare(&path, &config, &stop, &tx) {
+            if let Err(e) = prepare_with_worker_mode(&path, &config, &stop, &tx, include_str!("karaoke_worker.py"), force) {
                 if !stop.load(Ordering::Relaxed) {
                     let _ = tx.send(Event::Error(e));
                 }
@@ -139,6 +170,10 @@ impl Karaoke {
         });
     }
     pub fn poll(&mut self) {
+        if self.job.as_ref().is_some_and(|job| job.origin != (self.target.clone(), self.config.model.clone(), self.target.as_deref().and_then(stamp), stamp(&self.config.model))) {
+            self.cancel(); self.ready=None; self.stamp=None;
+            self.message="The source or model changed. Prepare track again.".into();
+        }
         if self
             .ready
             .as_ref()
@@ -146,7 +181,6 @@ impl Karaoke {
         {
             self.ready = None;
             self.stamp = None;
-            self.original = true;
             self.message =
                 "The source song or model changed. Prepare again to refresh Karaoke.".into();
         }
@@ -162,12 +196,15 @@ impl Karaoke {
                     self.message = m;
                 }
                 Event::Ready(stems, m) => {
+                    if self.target.as_ref() != Some(&stems.source) { continue; }
+                    self.notification = Some(format!("Karaoke ready: {}", stems.source.file_name().unwrap_or_default().to_string_lossy()));
                     self.stamp = Some((stamp(&stems.source), stamp(&self.config.model)));
                     self.ready = Some(stems);
                     self.message = m;
                     self.progress = 1.;
                     self.job = None;
                 }
+                Event::Missing => { self.ready = None; self.message = "Prepare track — no valid cached separation.".into(); self.job = None; }
                 Event::Error(e) => {
                     self.message = format!("{e} Original playback is available.");
                     self.job = None;
@@ -179,9 +216,20 @@ impl Karaoke {
     pub fn clear(&mut self) -> Result<(), String> {
         self.cancel();
         self.ready = None;
-        self.original = true;
+        self.mode = Mode::Original;
         let root = &self.config.cache;
         if root.exists() {
+            let resolved=fs::canonicalize(root).map_err(io)?;
+            if self.target.as_ref().and_then(|p|fs::canonicalize(p).ok()).is_some_and(|p|p.starts_with(&resolved)) {
+                return Err("This cache location contains the original track. Nothing was deleted.".into());
+            }
+            for entry in fs::read_dir(&resolved).map_err(io)? {
+                let entry=entry.map_err(io)?;
+                let name=entry.file_name().to_string_lossy().into_owned();
+                if !entry.file_type().map_err(io)?.is_dir() || ![PIPELINE,"work-","verify-","replaced-"].iter().any(|prefix|name.starts_with(prefix)) {
+                    return Err("This cache location contains unrelated files. Nothing was deleted.".into());
+                }
+            }
             let old = root.with_file_name(format!(
                 "karaoke-discard-{}-{}",
                 std::process::id(),
@@ -344,7 +392,7 @@ fn decode(
             };
             let _ = tx.send(Event::Progress(
                 0.05 + p * 0.1,
-                "Decoding local audio...".into(),
+                "Reading track".into(),
             ));
             last = Instant::now();
         }
@@ -355,6 +403,7 @@ fn decode(
     }
     Ok(frames)
 }
+#[cfg(test)]
 fn prepare(
     source: &Path,
     config: &Config,
@@ -369,6 +418,7 @@ fn prepare(
         include_str!("karaoke_worker.py"),
     )
 }
+#[cfg(test)]
 fn prepare_with_worker(
     source: &Path,
     config: &Config,
@@ -376,6 +426,9 @@ fn prepare_with_worker(
     tx: &mpsc::Sender<Event>,
     worker: &str,
 ) -> Result<(), String> {
+    prepare_with_worker_mode(source, config, cancel, tx, worker, false)
+}
+fn prepare_with_worker_mode(source: &Path, config: &Config, cancel: &AtomicBool, tx: &mpsc::Sender<Event>, worker: &str, force: bool) -> Result<(), String> {
     let start = Instant::now();
     if !source.is_file() || !crate::library::is_audio(source) {
         return Err(
@@ -389,7 +442,7 @@ fn prepare_with_worker(
     let key = key(source, &config.model, cancel)?;
     check(cancel)?;
     let root = config.cache.join(&key);
-    if let Some((stems, message)) = cached(&root, &key, source, cancel) {
+    if let Some((stems, message)) = (!force).then(|| cached(&root, &key, source, cancel)).flatten() {
         check(cancel)?;
         let _ = tx.send(Event::Ready(
             stems,
@@ -407,6 +460,7 @@ fn prepare_with_worker(
             .join(format!("work-{}-{}", std::process::id(), unique())),
     );
     fs::create_dir(&scratch.0).map_err(io)?;
+    let _ = tx.send(Event::Progress(0.05, "Reading track".into()));
     let frames = decode(source, &scratch.0.join("input.f32"), cancel, tx)?;
     check(cancel)?;
     fs::write(scratch.0.join("worker.py"), worker).map_err(io)?;
@@ -501,6 +555,7 @@ fn prepare_with_worker(
         ));
     }
     check(cancel)?;
+    let _ = tx.send(Event::Progress(0.94, "Saving result".into()));
     let result: serde_json::Value =
         serde_json::from_slice(&fs::read(scratch.0.join("result.json")).map_err(io)?)
             .map_err(io)?;
@@ -511,7 +566,7 @@ fn prepare_with_worker(
         key: key.clone(),
         frames,
         backend: result["backend"].as_str().unwrap_or("unknown").into(),
-        device: result["device"].as_str().unwrap_or("unknown").into(),
+        device: if !config.cpu && result["backend"].as_str()==Some("cpu") { format!("{} · CPU fallback (CUDA unavailable or failed)",result["device"].as_str().unwrap_or("CPU")) } else { result["device"].as_str().unwrap_or("unknown").into() },
         vocals: fingerprint(&scratch.0.join("vocals.f32"), cancel)?,
         accompaniment: fingerprint(&scratch.0.join("accompaniment.f32"), cancel)?,
     };
@@ -533,14 +588,16 @@ fn prepare_with_worker(
     .map_err(io)?;
     check(cancel)?;
     if root.exists() {
-        fs::remove_dir_all(&root).map_err(io)?;
+        let old = root.with_file_name(format!("replaced-{}", unique()));
+        fs::rename(&root, &old).map_err(io)?;
+        thread::spawn(move || { let _ = fs::remove_dir_all(old); });
     }
     fs::rename(&scratch.0, &root).map_err(io)?;
     if let Some((stems, message)) = cached(&root, &key, source, cancel) {
         let _ = tx.send(Event::Ready(
             stems,
             format!(
-                "Prepared in {:.2}s; {}",
+                "Karaoke ready · Prepared in {:.2}s; {}",
                 start.elapsed().as_secs_f32(),
                 message.trim_start_matches("Cached separation: ")
             ),

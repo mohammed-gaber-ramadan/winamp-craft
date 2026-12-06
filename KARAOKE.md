@@ -1,47 +1,59 @@
-# Karaoke vocal control (Windows)
+# Karaoke and synced lyrics (Windows)
 
-Open a local track, click **KARAOKE** above the song display (or use the player menu), then **Prepare current track / Retry**. Original playback continues during preparation. Cancel leaves Original available. Once ready, move **Vocals** to lower the separated singer, or choose **Instrumental** to mute the vocal stem. **Original** returns to the original file at the current position, with the same playing/paused state. EQ, volume, balance and ReplayGain still apply.
+Open a supported local audio track and click the Karaoke mode indicator above its title, or choose Karaoke from the player menu.
 
-The first run requires the optional local model/runtime below. The application never downloads a model or sends music over the network. Radio, built-in demos, DRM, corrupt/unsupported files, and tracks longer than 20 minutes are unsupported. Errors leave normal playback available. Changing tracks cancels preparation; completed results never switch playback automatically. Karaoke uses one frame clock for both stems. Crossfade/gapless preloading is suspended while using separated stems and returns in Original.
+- **Original** plays the untouched original mix.
+- **Reduced Vocals** enables the slider, labeled **Vocals 30%**, for example.
+- **Instrumental** mutes the separated vocal stem.
+- The selected button is highlighted. The mode stays visible above the title when the panel closes.
 
-## Setup
+Switching modes preserves position, pause/play state, volume and EQ. Preparation and cache hits retain your selected mode. A saved non-Original selection can resume from a valid cache after restart.
 
-Install **64-bit Python 3.11** from [python.org](https://www.python.org/downloads/windows/). Python 3.14 is not the supported runtime for this pinned integration.
+## Prepare once, replay from cache
 
-From PowerShell in the folder containing the player and this guide:
+The player checks its existing cache automatically when a local track changes and when Karaoke opens. Full source/model/stem content validation runs on a background worker. A valid hit shows **Karaoke ready**, without starting Python or separation. The original Demucs worker and cache identity were retained, so existing compatible results remain reusable.
 
-    powershell -NoProfile -ExecutionPolicy Bypass -File .\karaoke-setup.ps1
+If a result is missing or invalid, choose **Prepare track**. **Reprocess** explicitly runs separation again; a failure or cancellation retains any previously valid result. The progress view reports Reading track, Separating vocals and Saving result, with measurable progress. Closing the panel leaves preparation running. Reopen it for status and Cancel preparation; completion posts a notice in the player without changing playback.
 
-For an NVIDIA GPU such as RTX 3070, use:
+Changing tracks cancels the old job and disconnects its events. A stale result cannot attach to another track. Source/model content changes invalidate cache keys; size/time changes also invalidate active results. Original files are read-only.
 
-    powershell -NoProfile -ExecutionPolicy Bypass -File .\karaoke-setup.ps1 -Cuda
+## Set up Karaoke in the app
 
-If the Python launcher cannot locate 3.11, pass its full path:
+On first use choose **Set up Karaoke / Retry setup**. Estimated download budgets appear before starting:
 
-    powershell -NoProfile -ExecutionPolicy Bypass -File .\karaoke-setup.ps1 -PythonExe "C:\Path\To\Python311\python.exe"
+- CPU: approximately 400–700 MB; allow 2 GB free.
+- Optional NVIDIA GPU: approximately 3 GB; allow 6 GB free.
+- The model checkpoint itself is about 80 MiB.
 
-The setup script creates a private virtual environment beside the executable, installs Demucs 4.0.1 with PyTorch/torchaudio 2.5.1 and NumPy 1.26.4, and downloads the official htdemucs checkpoint. It does not change system Python packages or music files. Setup needs internet access and disk space. Reopen Karaoke after setup and press Retry. For a development executable in target/release, run setup with -Destination pointing to that folder, or select the installed python.exe and model using **Model setup** in Karaoke. Choices persist in player settings. Environment defaults WINAMP_KARAOKE_PYTHON and WINAMP_KARAOKE_MODEL are also supported.
+Download sizes depend on upstream dependencies. Downloads with known byte lengths show a percentage; installation stages use a spinner. Setup can be canceled and retried. Advanced setup contains manual runtime/model selection and diagnostic details.
 
-Download budget: the htdemucs checkpoint is approximately **80 MiB**; CPU runtime dependencies require hundreds of MB of downloads and more installed space; CUDA wheels require several GB. Exact dependency download sizes vary by Python/platform. These are estimates, not measured downloads in this builder. Setup checks the official checkpoint's published SHA256 prefix (8726e21a) and preserves a partial download on failure for inspection.
+Existing installations are detected, including the CPU runtime/model in app/target/debug. Newly installed runtimes live under **%LOCALAPPDATA%\\Winamp Craft\\karaoke**, with separate CPU and GPU installations shared by debug/release builds and retained across app updates. An active installation pointer is written only after verification succeeds. Failed/canceled GPU setup leaves CPU files and the current backend selection intact. Incomplete setup directories may remain for diagnosis; no music is stored there.
 
-**Use CPU** forces the CPU path. Otherwise CUDA is selected when PyTorch reports support; a CUDA runtime error retries on CPU. The progress/ready message records the backend actually used, and the cache manifest records its device. Having a GPU in Device Manager alone does not mean CUDA inference was tested.
+The app verifies Python 3.11, Demucs 4.0.1, PyTorch 2.5.1, the full checkpoint SHA256, model structure and (for GPU activation) a CUDA device allocation. CPU is the default. Optional compatible NVIDIA systems include RTX 3070; driver and PyTorch CUDA availability are verified rather than assumed from the device name. A previously saved GPU preference can fall back to a valid CPU runtime. Actual processing backend/device and CPU fallback appear in the ready status and cache manifest.
 
-## Local cache and source protection
+If no usable Python 3.11 is present, explicit setup downloads a private [official Python NuGet distribution](https://docs.python.org/3.11/using/windows.html#the-nuget-org-packages). Setup only accesses the network for software/model downloads; music is processed locally and is never uploaded.
 
-Generated float32 stems and manifests live in %LOCALAPPDATA%\Winamp Craft\karaoke-cache, separately from music folders. A four-minute song uses about 162 MiB for the two stems. Temporary decoding adds about 81 MiB while processing; model inference also needs RAM/VRAM. CPU threads are limited to four to leave room for playback/UI.
+For advanced/manual installation, run the supplied PowerShell script, optionally with -Cuda, -PythonExe or -Destination. Its default destination is a per-user manual-cpu/manual-gpu folder. Select/check that installation in Karaoke. The PowerShell 5.1 quoting fix is preserved.
 
-Reuse checks complete source and checkpoint content fingerprints, pipeline/adapter identity, both generated file lengths and content fingerprints. Changing the source file, model bytes or adapter invalidates previous results on the next preparation; source/model size or modification-time changes also invalidate ready controls during the session. Invalid/truncated output is rejected. Files with identical source content can share the same cache entry. The non-cryptographic cache fingerprints detect accidental changes and are not a security boundary.
+## Arabic and English timed lyrics
 
-**Clear generated karaoke files** cancels preparation, restores Original, detaches the generated cache, and removes it in the background after open handles close. It does not remove the installed model, runtime or any original music. Interrupted work can leave temporary files; Clear removes those too. Runtime/checkpoint paths must point to trusted files: Python checkpoints can execute code when loaded.
+A same-name .lrc file is loaded from beside each local track. **Choose .lrc file…** selects another local file. UTF-8 (with/without BOM) and UTF-16 BOM files are supported.
 
-## Model and redistribution decision
+Use timestamps such as:
 
-No Python runtime, third-party model code, checkpoint or music is bundled in the player. The small first-party Python adapter is embedded in the executable. Setup is optional and explicit.
+    [00:00.00]Welcome 123
+    [00:02.50]الموسيقى مستمرة Hello 456
 
-The official [Demucs repository](https://github.com/facebookresearch/demucs) identifies the project as MIT; its [license](https://github.com/facebookresearch/demucs/blob/main/LICENSE) requires retaining the copyright and permission notice in copies or substantial portions. The official [checkpoint manifest](https://github.com/facebookresearch/demucs/blob/main/demucs/remote/files.txt) maps htdemucs signature 955717e8 to [955717e8-8726e21a.th](https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/955717e8-8726e21a.th). The repository does not give a separate checkpoint-specific license statement in that manifest. We therefore keep checkpoint redistribution out of this release; review weight permissions and include all required notices before a future bundled distribution.
+Repeated timestamps, metadata and millisecond [offset:...] tags are supported. The audio position determines the active line; it highlights and scrolls into view. Clicking a timed line seeks there while retaining pause/play state. Seeking or switching modes needs no lyric clock reset. Arabic uses the existing native Windows text shaping/bidirectional renderer, including mixed English and numbers. Missing/invalid lyrics show a message and leave playback/Karaoke available. Files are bounded to 2 MiB and 20,000 timed lines.
 
-[PyTorch](https://github.com/pytorch/pytorch/blob/main/LICENSE) and its runtime dependencies have their own license/notice requirements; a future bundled runtime must collect those as well. The setup script installs upstream packages directly for the user. [Official PyTorch version/install reference](https://pytorch.org/get-started/previous-versions/).
+## Storage, limits and quality
 
-## Quality and verification
+Generated synchronized stereo float32 stems are stored separately in %LOCALAPPDATA%\\Winamp Craft\\karaoke-cache. A four-minute track takes about 162 MiB for both stems, plus temporary decode space during preparation. CPU inference is limited to four threads to leave capacity for the player.
 
-Source separation is approximate. Reverb, doubled/backing vocals may remain in Instrumental, while instruments resembling voices may lose detail. Original always reads the untouched source mix. See KARAOKE_VERIFICATION.md for measured results and explicit skips. Generated tones verify synchronized mixing and playback mechanics, not singer-removal quality. Arabic/English real-song listening and actual CPU/CUDA model inference must be verified with authorized recordings in an environment with the optional runtime installed.
+Local tracks up to 20 minutes are supported through Windows Media Foundation. Radio, built-in demos, DRM and unsupported/corrupt media cannot be separated. Crossfade/gapless preloading pauses while playing stems and returns in Original. Separation is approximate: reverb/backing vocals may remain, and instruments resembling voices can lose detail.
+
+Cache keys include complete source/model content and pipeline/adapter identity; both stems' lengths and content are checked. Cache fingerprints detect accidental changes and are not a security boundary. **Clear generated Karaoke files** removes generated data in the background and preserves the original music and installations. Select only trusted runtime/checkpoint files.
+
+No Python distribution, model, checkpoint or test media is bundled with the player. The first-party worker/verifier/setup script are embedded. [Demucs and its MIT license](https://github.com/facebookresearch/demucs), the [official checkpoint manifest](https://github.com/facebookresearch/demucs/blob/main/demucs/remote/files.txt), and [PyTorch installation versions](https://pytorch.org/get-started/previous-versions/) describe upstream components. Checkpoint redistribution remains excluded; review upstream rights/notices before any future bundled distribution.
+
+See KARAOKE_VERIFICATION.md for actual results and remaining acceptance. Environment defaults WINAMP_KARAOKE_PYTHON, WINAMP_KARAOKE_MODEL and WINAMP_KARAOKE_CACHE support isolated diagnostics without changing the person's settings.

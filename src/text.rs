@@ -104,18 +104,19 @@ pub fn paint(p: &egui::Painter, pos: Pos2, anchor: Align2, text: &str, font: Fon
     p.text(pos, anchor, text, font, color)
 }
 pub fn selectable_label(ui: &mut egui::Ui, selected: bool, text: impl AsRef<str>) -> Response {
-    control(ui, text.as_ref(), Some(selected), false)
+    control(ui, text.as_ref(), Some(selected), false, false)
 }
-pub fn button(ui: &mut egui::Ui, text: impl AsRef<str>) -> Response { control(ui, text.as_ref(), None, true) }
-pub fn label(ui: &mut egui::Ui, text: impl AsRef<str>) -> Response { control(ui, text.as_ref(), None, false) }
-fn control(ui: &mut egui::Ui, text: &str, selected: Option<bool>, button: bool) -> Response {
-    if !needs_shaping(text) {
+pub fn button(ui: &mut egui::Ui, text: impl AsRef<str>) -> Response { control(ui, text.as_ref(), None, true, false) }
+pub fn label(ui: &mut egui::Ui, text: impl AsRef<str>) -> Response { control(ui, text.as_ref(), None, false, false) }
+pub fn selectable_row(ui: &mut egui::Ui, selected: bool, text: &str) -> Response { control(ui, text, Some(selected), false, true) }
+fn control(ui: &mut egui::Ui, text: &str, selected: Option<bool>, button: bool, full_width: bool) -> Response {
+    if !needs_shaping(text) && !full_width {
         return if let Some(selected) = selected { ui.selectable_label(selected, text) } else if button { ui.button(text) } else { ui.label(text) };
     }
     let font = egui::TextStyle::Body.resolve(ui.style());
     let size = size(ui.painter(), text, font.clone());
     let padding = if selected.is_some() || button { ui.spacing().button_padding } else { Vec2::ZERO };
-    let desired = size + 2. * padding;
+    let desired = if full_width { Vec2::new(ui.available_width(), size.y + 2. * padding.y) } else { size + 2. * padding };
     let (rect, response) = ui.allocate_exact_size(Vec2::new(desired.x.min(ui.available_width()).max(1.), desired.y.max(ui.spacing().interact_size.y)), if selected.is_some() || button { Sense::click() } else { Sense::hover() });
     response.widget_info(|| egui::WidgetInfo::labeled(if button { egui::WidgetType::Button } else if selected.is_some() { egui::WidgetType::SelectableLabel } else { egui::WidgetType::Label }, ui.is_enabled(), text));
     let visuals = ui.style().interact_selectable(&response, selected.unwrap_or(false));
