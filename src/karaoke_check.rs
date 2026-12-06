@@ -49,6 +49,9 @@ pub fn run(args:&[String])->Result<(),String>{
     {let mut s=audio.shared.lock().unwrap();s.volume=0.42;s.bands=[1.,2.,3.,2.,1.,0.,-1.,-2.,-1.,0.];s.preamp=-3.;s.enabled=true;}
     audio.send(Command::Restore(Some(source.clone()),0,1.,false));
     wait(||!audio.state().loading&&audio.state().duration>1.&&audio.state().position==1.)?;
+    let original_duration=audio.state().duration;
+    let stem_duration=stems.frames as f32/44100.;
+    if (original_duration-stem_duration).abs()>0.1{return Err("Separated audio duration differs from the original".into());}
     for mode in [Mode::Original,Mode::Reduced,Mode::Instrumental,Mode::Original]{
         let position=audio.state().position;
         audio.shared.lock().unwrap().vocal_gain=if mode==Mode::Instrumental{0.}else{0.3};
@@ -57,7 +60,7 @@ pub fn run(args:&[String])->Result<(),String>{
         let state=audio.state();
         if state.playing||(state.position-position).abs()>0.03||state.volume!=0.42||state.bands[2]!=3.||state.preamp!= -3.||!state.enabled{return Err("Mode switch changed playback position/state/volume/EQ".into());}
     }
-    audio.send(Command::Karaoke(Some(stems)));wait(||audio.state().karaoke&&!audio.state().loading)?;
+    audio.send(Command::Karaoke(Some(stems.clone())));wait(||audio.state().karaoke&&!audio.state().loading)?;
     audio.send(Command::Seek(2.));wait(||!audio.state().loading&&(audio.state().position-2.).abs()<0.03)?;
     let mut lyrics=Lyrics::default();lyrics.track(Some(source.clone()));wait(||{lyrics.poll();!lyrics.lines.is_empty()||!lyrics.message.contains("Reading")})?;
     let timed_lines=lyrics.lines.len();
@@ -71,11 +74,24 @@ pub fn run(args:&[String])->Result<(),String>{
     audio.send(Command::Karaoke(None));wait(||!audio.state().karaoke&&!audio.state().loading)?;
     if !audio.state().playing{return Err("Playing mode switch paused playback".into());}
     audio.send(Command::Pause);wait(||!audio.state().playing)?;
+    // Full saved songs exercise alignment far beyond the short generated fixtures.
+    let near_end=(stem_duration-1.).max(0.);
+    audio.send(Command::Seek(near_end));
+    wait(||!audio.state().loading&&(audio.state().position-near_end).abs()<0.03)?;
+    for mode in [Mode::Reduced,Mode::Instrumental,Mode::Original]{
+        audio.shared.lock().unwrap().vocal_gain=if mode==Mode::Instrumental{0.}else{0.3};
+        audio.send(Command::Karaoke(if mode==Mode::Original{None}else{Some(stems.clone())}));
+        wait(||!audio.state().loading&&audio.state().karaoke==(mode!=Mode::Original))?;
+        let state=audio.state();
+        if state.playing||(state.position-near_end).abs()>0.03||state.volume!=0.42||state.bands[2]!=3.||state.preamp!= -3.||!state.enabled{return Err("Near-end mode switch changed playback position/state/volume/EQ".into());}
+    }
     if fs::read(&source).map_err(|e|e.to_string())?!=before{return Err("Original file changed".into());}
     fs::write(report,serde_json::to_vec_pretty(&serde_json::json!({
         "track":source,"automatic_cache_hit":cache_hit,"lookup_seconds":lookup_seconds,
         "total_ready_seconds":preparation_seconds,"status":karaoke.message,
-        "modes_pause_resume_seek_volume_eq":"PASS","background_cancel_retry":background_cancel_retry,"timed_lyrics_lines":timed_lines,"source_unchanged":true
+        "modes_pause_resume_seek_volume_eq":"PASS","near_end_seek_modes":"PASS",
+        "original_duration_seconds":original_duration,"stem_duration_seconds":stem_duration,
+        "background_cancel_retry":background_cancel_retry,"timed_lyrics_lines":timed_lines,"lyrics_status":lyrics.message,"source_unchanged":true
     })).unwrap()).map_err(|e|e.to_string())?;
     Ok(())
 }
