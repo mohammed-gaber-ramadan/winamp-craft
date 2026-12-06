@@ -4,7 +4,7 @@ use std::path::PathBuf;
 #[derive(Clone,Debug,PartialEq)]
 pub struct Next{pub path:Option<PathBuf>,pub demo:usize,pub id:usize,pub gain:f32}
 pub struct Mixer{
- pub current:Stream,pub prepared:Option<(Stream,Next,usize,f32)>,pub position:usize,pub duration:f32,pub gain:f32,pub crossfade:f32,
+ pub vocals:Option<Stream>,pub vocal_gain:f32,pub current:Stream,pub prepared:Option<(Stream,Next,usize,f32)>,pub position:usize,pub duration:f32,pub gain:f32,pub crossfade:f32,
  pub status:String,pub transition:Option<Next>,pub error:Option<String>,
 }
 fn fill(stream:&mut Stream,duration:&mut f32,error:&mut Option<String>,status:&mut String){
@@ -17,11 +17,19 @@ fn fill(stream:&mut Stream,duration:&mut f32,error:&mut Option<String>,status:&m
  }
 }
 impl Mixer{
- pub fn new(path:Option<PathBuf>,demo:usize,position:f32)->Self{Self{current:stream::start(path,demo,position),prepared:None,position:(position*44100.)as usize,duration:0.,gain:1.,crossfade:0.,status:String::new(),transition:None,error:None}}
+ pub fn new(path:Option<PathBuf>,demo:usize,position:f32)->Self{Self{vocals:None,vocal_gain:1.,current:stream::start(path,demo,position),prepared:None,position:(position*44100.)as usize,duration:0.,gain:1.,crossfade:0.,status:String::new(),transition:None,error:None}}
+ pub fn stems(stems:&crate::karaoke::Stems,position:f32)->Self{
+  let mut mix=Self::new(None,0,position);
+  mix.current=stream::raw(stems.accompaniment.clone(),stems.frames,position);
+  mix.vocals=Some(stream::raw(stems.vocals.clone(),stems.frames,position));
+  mix.duration=stems.frames as f32/44100.;mix
+ }
  pub fn prepare(&mut self,next:Option<Next>){
+  if self.vocals.is_some(){self.prepared=None;return;}
   if self.prepared.as_ref().map(|(_,n,_,_)|n)==next.as_ref(){return;}self.prepared=next.map(|n|(stream::start(n.path.clone(),n.demo,0.),n,0,0.));
  }
  pub fn pump(&mut self){
+  if let Some(vocals)=self.vocals.as_mut(){fill(vocals,&mut self.duration,&mut self.error,&mut self.status);}
   fill(&mut self.current,&mut self.duration,&mut self.error,&mut self.status);
   if let Some((stream,_,_,duration))=self.prepared.as_mut(){let mut error=None;fill(stream,duration,&mut error,&mut String::new());if let Some(e)=error{self.error=Some(format!("Next track: {e}"));self.prepared=None;}}
  }
@@ -38,7 +46,15 @@ impl Mixer{
     }
     if self.current.pending.len()<2{break;}
    }
+   if self.vocals.as_ref().is_some_and(|v|v.pending.len()<2){
+    self.pump();
+    if self.vocals.as_ref().is_some_and(|v|v.pending.len()<2){
+     if self.vocals.as_ref().is_some_and(|v|v.eof){self.error=Some("Karaoke stem ended early. Returning to Original.".into());}
+     break;
+    }
+   }
    let mut pair=[self.current.pending.pop_front().unwrap()*self.gain,self.current.pending.pop_front().unwrap()*self.gain];
+   if let Some(vocals)=self.vocals.as_mut(){for sample in &mut pair{*sample+=vocals.pending.pop_front().unwrap()*self.vocal_gain*self.gain;}}
    let left=(self.duration*44100.)as usize;let fade=(self.crossfade.clamp(0.,10.)*44100.)as usize;
    if fade>0&&left>self.position&&left-self.position<=fade{
     if let Some((next,info,position,_))=self.prepared.as_mut(){
@@ -66,7 +82,7 @@ impl Mixer{
  }
  #[test]fn replay_gain_and_crossfade_mix_frames(){
   fn source(v:f32)->Stream{let(tx,rx)=std::sync::mpsc::channel();drop(tx);Stream{rx,pending:vec![v;8].into(),eof:true}}
-  let mut m=Mixer{current:source(0.5),prepared:Some((source(-0.5),Next{path:None,demo:0,id:1,gain:1.},0,4./44100.)),position:0,duration:4./44100.,gain:0.5,crossfade:4./44100.,status:String::new(),transition:None,error:None};
+  let mut m=Mixer{vocals:None,vocal_gain:1.,current:source(0.5),prepared:Some((source(-0.5),Next{path:None,demo:0,id:1,gain:1.},0,4./44100.)),position:0,duration:4./44100.,gain:0.5,crossfade:4./44100.,status:String::new(),transition:None,error:None};
   let out=m.render(8);assert!((out[0]-0.25).abs()<0.0001);assert!((out[6]+0.3125).abs()<0.0001);
  }
 }

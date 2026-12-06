@@ -24,6 +24,10 @@ Save, rename, import and export custom EQ presets in Listening quality; built-in
 
 Internet radio accepts direct HTTP(S) audio URLs supported by Windows Media Foundation and stores named favorites. Connecting, buffering, retry and unavailable-source states are shown. Failed connections retry up to three times with increasing delays; Reconnect starts another attempt. Station playlists/HLS, DRM and embedded web players are not supported. Radio/network playback is implemented but not accepted in this environment: its loopback test encounters WinINet 0x80072EE4 under the restricted account.
 
+## Karaoke vocal control
+
+Click **KARAOKE** above the song display or use **Karaoke vocal control** in the player menu. Prepare a local song in the background, then adjust **Vocals**, select **Instrumental**, or return to **Original** while preserving playback position and pause state. Preparation supports progress, cancellation, retry and a validated local cache; generated files can be cleared without touching music. An optional local Demucs runtime and model are required; CPU and automatic CUDA selection are implemented. No model or runtime is bundled. Read [KARAOKE.md](KARAOKE.md) for setup, download estimates, licensing and limitations, and [KARAOKE_VERIFICATION.md](KARAOKE_VERIFICATION.md) for actual tests and unverified model/listening quality.
+
 ## Settings and Windows behavior
 
 Portable mode uses a portable.txt marker and settings.json beside the executable. Installed mode uses %APPDATA%/Winamp Craft/settings.json. Existing executable-adjacent settings are read first. Development builds also migrate the original project settings. Before upgrading a legacy file, a settings.before-roadmap.json backup is made. Settings writes use a temporary file and rename; unknown fields are retained. An unreadable or invalid saved file is preserved and automatic saving is disabled with a visible explanation.
@@ -52,7 +56,7 @@ Diagnostic modes (never change user settings):
 - --audio-smoke-test [local-file]: Windows output, spectrum, pause/seek/resume/stop.
 - --roadmap-smoke-test: requires check.cmd's generated two-hour fixture; measures startup and private memory, seeking near the end, paused restore, output switching and missing-file errors.
 - --feature-smoke-test: presets and native tray lifecycle, with an explicit registration SKIP for a restricted shell.
-- --screenshot shots/player.png: exports the player and exits. Optional --show-library, --show-listening, --show-theme-editor, --show-radio or --show-visualizer opens a new view for inspection; --theme 0..9, --show-themes and --show-presets are retained.
+- --screenshot shots/player.png: exports the player and exits. Optional --show-library, --show-karaoke, --show-listening, --show-theme-editor, --show-radio or --show-visualizer opens a new view for inspection; --theme 0..9, --show-themes and --show-presets are retained.
 - Run the ignored network fixture explicitly from a normal Windows desktop: check.cmd -- --ignored.
 
 L / Ctrl+O opens files; X plays; C / Space pauses/resumes; V stops; Z/B previous/next; Left/Right seek; Up/Down adjust volume; J searches; Delete removes; Ctrl+S exports M3U; Alt+G/Alt+E toggle panels. Tab navigates controls and arrow keys adjust focused sliders.

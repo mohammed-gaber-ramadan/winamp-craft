@@ -63,3 +63,7 @@ Desktop.ini
 /settings.before-roadmap.json
 
 /roadmap-delivery.txt
+# Optional local Karaoke dependencies (not bundled)
+/karaoke-runtime/
+/karaoke-models/
+__pycache__/

@@ -72,6 +72,27 @@ pub fn start(path:Option<PathBuf>,index:usize,position:f32)->Stream{
  });Stream{rx,pending:Default::default(),eof:false}
 }
 
+
+/// Read both prepared stems on the same frame clock. Bounded queues keep seeks cheap.
+pub fn raw(path:PathBuf,frames:u64,position:f32)->Stream{
+ let(tx,rx)=mpsc::sync_channel(8);
+ thread::spawn(move||{
+  use std::io::{Read,Seek,SeekFrom,BufReader};
+  let result=(||->Result<(),String>{
+   let mut file=BufReader::new(std::fs::File::open(path).map_err(|e|format!("Cannot read karaoke stem: {e}"))?);
+   file.seek(SeekFrom::Start(((position.max(0.)as f64*44100.).round()as u64).min(frames)*8)).map_err(|e|e.to_string())?;
+   if tx.send(Packet::Info(frames as f32/44100.)).is_err(){return Ok(());}
+   let mut bytes=[0u8;8192];loop{
+    let mut n=0;while n<bytes.len(){let count=file.read(&mut bytes[n..]).map_err(|e|e.to_string())?;if count==0{break;}n+=count;}
+    if n==0{break;}if n%8!=0{return Err("Truncated karaoke stem. Clear generated files and Retry.".into());}
+    let samples:Vec<f32>=bytes[..n].chunks_exact(4).map(|b|f32::from_le_bytes(b.try_into().unwrap())).collect();
+    if samples.iter().any(|x|!x.is_finite()){return Err("Invalid karaoke samples. Clear generated files and Retry.".into());}
+    if tx.send(Packet::Samples(samples)).is_err(){return Ok(());}
+   }let _=tx.send(Packet::End);Ok(())
+  })();if let Err(e)=result{let _=tx.send(Packet::Error(e));}
+ });Stream{rx,pending:Default::default(),eof:false}
+}
+
 #[cfg(test)]
 mod tests{
  use super::*;use std::{fs::File,io::{Write,Seek,SeekFrom},time::{Duration,Instant}};

@@ -1,5 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod audio;
+mod karaoke;
 mod stream;
 mod mixer;
 mod library;
@@ -23,9 +24,9 @@ impl EqPreset{fn valid(&self)->bool{self.bands.iter().all(|v|v.is_finite()&&(-12
 struct Track { path:Option<PathBuf>,title:String,duration:f32,demo:usize }
 #[derive(Serialize,Deserialize)]
 #[serde(default)]
-struct Settings { volume:f32,balance:f32,bands:[f32;10],preamp:f32,eq_on:bool,shuffle:bool,repeat:bool,scale:f32,eq_visible:bool,pl_visible:bool,theme:usize,close_to_tray:bool,resume_on_launch:bool,current_track:Option<usize>,position:f32,#[serde(flatten)] extra:std::collections::BTreeMap<String,serde_json::Value>,user_themes:std::collections::BTreeMap<String,themes::Palette>,theme_custom:Option<String>,stations:std::collections::BTreeMap<String,String>,replay_gain:u8,crossfade:f32,custom_eq:std::collections::BTreeMap<String,EqPreset>,output:String,playlists:std::collections::BTreeMap<String,Vec<Track>>,history:Vec<Track>,folders:Vec<PathBuf>,library:Vec<library::Entry>,tracks:Vec<Track> }
+struct Settings { karaoke_python:Option<PathBuf>,karaoke_model:Option<PathBuf>,karaoke_cpu:bool, volume:f32,balance:f32,bands:[f32;10],preamp:f32,eq_on:bool,shuffle:bool,repeat:bool,scale:f32,eq_visible:bool,pl_visible:bool,theme:usize,close_to_tray:bool,resume_on_launch:bool,current_track:Option<usize>,position:f32,#[serde(flatten)] extra:std::collections::BTreeMap<String,serde_json::Value>,user_themes:std::collections::BTreeMap<String,themes::Palette>,theme_custom:Option<String>,stations:std::collections::BTreeMap<String,String>,replay_gain:u8,crossfade:f32,custom_eq:std::collections::BTreeMap<String,EqPreset>,output:String,playlists:std::collections::BTreeMap<String,Vec<Track>>,history:Vec<Track>,folders:Vec<PathBuf>,library:Vec<library::Entry>,tracks:Vec<Track> }
 impl Default for Settings {
-    fn default()->Self{Self {volume:0.65,balance:0.,bands:[0.;10],preamp:0.,eq_on:true,shuffle:false,repeat:false,scale:2.,eq_visible:true,pl_visible:true,theme:0,close_to_tray:true,resume_on_launch:false,current_track:None,position:0.,extra:Default::default(),user_themes:Default::default(),theme_custom:None,stations:Default::default(),replay_gain:0,crossfade:0.,custom_eq:Default::default(),output:String::new(),playlists:Default::default(),history:Vec::new(),folders:Vec::new(),library:Vec::new(),tracks:vec![
+    fn default()->Self{Self {karaoke_python:None,karaoke_model:None,karaoke_cpu:false,volume:0.65,balance:0.,bands:[0.;10],preamp:0.,eq_on:true,shuffle:false,repeat:false,scale:2.,eq_visible:true,pl_visible:true,theme:0,close_to_tray:true,resume_on_launch:false,current_track:None,position:0.,extra:Default::default(),user_themes:Default::default(),theme_custom:None,stations:Default::default(),replay_gain:0,crossfade:0.,custom_eq:Default::default(),output:String::new(),playlists:Default::default(),history:Vec::new(),folders:Vec::new(),library:Vec::new(),tracks:vec![
         Track{path:None,title:"Winamp Craft - First Light".into(),duration:32.,demo:0},
         Track{path:None,title:"Winamp Craft - Midnight Circuit".into(),duration:32.,demo:1},
         Track{path:None,title:"Winamp Craft - Analog Days".into(),duration:32.,demo:2},
@@ -58,6 +59,7 @@ fn valid_stream(url:&str)->bool{let url=url.trim();(url.starts_with("http://")||
 fn remap_index(c:usize,from:usize,to:usize)->usize{if c==from{to}else if from<c&&c<=to{c-1}else if to<=c&&c<from{c+1}else{c}}
 fn time(secs:f32)->String {let s=secs.max(0.) as u32;format!("{}:{:02}",s/60,s%60)}
 struct Player {
+    karaoke:karaoke::Karaoke,karaoke_open:bool,
     storage_error:Option<String>,audio:Audio,settings:Settings,current:Option<usize>,selected:Option<usize>,loaded:bool,
     scroll:usize,menu:bool,presets:bool,help:bool,jump:bool,query:String,shade:bool,
     on_top:bool,remaining:bool,visualizer:u8,notice:String,notice_at:Instant,
@@ -101,7 +103,11 @@ impl Player {
         let restore=current.filter(|i|screenshot.is_none()&&!verifying&&(settings.resume_on_launch||!settings.tracks[*i].path.as_ref().is_some_and(|p|p.to_string_lossy().contains("://"))));
         if let Some(i)=restore{let t=&settings.tracks[i];audio.send(Command::Restore(t.path.clone(),t.demo,settings.position.max(0.),settings.resume_on_launch));}
         let pending_metadata=settings.tracks.iter().filter_map(|t|t.path.clone()).filter(|p|!p.to_string_lossy().contains("://")&&settings.library.iter().any(|e|&e.path==p&&e.fingerprint.is_empty())).collect();
-        Self{storage_error,audio,settings,current,selected:current.or(Some(0)),loaded:restore.is_some(),scroll:0,menu:false,presets:std::env::args().any(|a|a=="--show-presets"),help:false,jump:std::env::args().any(|a|a=="--show-search"),query:String::new(),shade:false,on_top:false,remaining:false,visualizer:0,notice:"L: OPEN MUSIC  |  X: PLAY DEMO".into(),notice_at:Instant::now(),screenshot,frames:0,screenshot_requested:false,last_height:0.,last_scale:0.,last_spectrum:[0.;19],rng:1796392109,error_seen:String::new(),theme_editor:std::env::args().any(|a|a=="--show-theme-editor"),theme_preview:false,theme_draft:themes::Palette::from_theme(themes::THEMES[0]),visualizer_open:std::env::args().any(|a|a=="--show-visualizer"),radio_open:std::env::args().any(|a|a=="--show-radio"),station_name:String::new(),station_url:String::new(),listening_open:std::env::args().any(|a|a=="--show-listening"),preset_name:String::new(),preset_selected:String::new(),media:None,media_attempted:false,queue_open:std::env::args().any(|a|a=="--show-queue"),playlist_name:String::new(),drag_track:None,history_recorded:false,library_open:std::env::args().any(|a|a=="--show-library"),library_tab:0,library_query:String::new(),library_selected:None,pending_metadata, rescan_requested:false,scan:None,artwork:None,themes_open:std::env::args().any(|a|a=="--show-themes"),tray,quitting:false,hidden:false,verification:if verifying{Some((0,Instant::now(),0.))}else{None}}
+        let mut karaoke=karaoke::Karaoke::default();
+        if let Some(path)=&settings.karaoke_python{karaoke.config.python=path.clone();}
+        if let Some(path)=&settings.karaoke_model{karaoke.config.model=path.clone();}
+        karaoke.config.cpu=settings.karaoke_cpu;
+        Self{karaoke,karaoke_open:std::env::args().any(|a|a=="--show-karaoke"),storage_error,audio,settings,current,selected:current.or(Some(0)),loaded:restore.is_some(),scroll:0,menu:false,presets:std::env::args().any(|a|a=="--show-presets"),help:false,jump:std::env::args().any(|a|a=="--show-search"),query:String::new(),shade:false,on_top:false,remaining:false,visualizer:0,notice:"L: OPEN MUSIC  |  X: PLAY DEMO".into(),notice_at:Instant::now(),screenshot,frames:0,screenshot_requested:false,last_height:0.,last_scale:0.,last_spectrum:[0.;19],rng:1796392109,error_seen:String::new(),theme_editor:std::env::args().any(|a|a=="--show-theme-editor"),theme_preview:false,theme_draft:themes::Palette::from_theme(themes::THEMES[0]),visualizer_open:std::env::args().any(|a|a=="--show-visualizer"),radio_open:std::env::args().any(|a|a=="--show-radio"),station_name:String::new(),station_url:String::new(),listening_open:std::env::args().any(|a|a=="--show-listening"),preset_name:String::new(),preset_selected:String::new(),media:None,media_attempted:false,queue_open:std::env::args().any(|a|a=="--show-queue"),playlist_name:String::new(),drag_track:None,history_recorded:false,library_open:std::env::args().any(|a|a=="--show-library"),library_tab:0,library_query:String::new(),library_selected:None,pending_metadata, rescan_requested:false,scan:None,artwork:None,themes_open:std::env::args().any(|a|a=="--show-themes"),tray,quitting:false,hidden:false,verification:if verifying{Some((0,Instant::now(),0.))}else{None}}
     }
     fn tell(&mut self,s:impl Into<String>){self.notice=s.into();self.notice_at=Instant::now();}
     fn play(&mut self,index:usize) {
@@ -228,9 +234,62 @@ impl Player {
         10f32.powf(db/20.)
     }
     fn prepare_next(&mut self){
-        let next=if self.loaded&&!self.settings.shuffle{self.current.and_then(|c|{let i=if c+1<self.settings.tracks.len(){c+1}else if self.settings.repeat{0}else{return None;};let t=&self.settings.tracks[i];if t.path.as_ref().is_some_and(|p|p.to_string_lossy().contains("://")){return None;}Some(mixer::Next{path:t.path.clone(),demo:t.demo,id:i,gain:self.track_gain(i)})})}else{None};
+        let next=if self.loaded&&!self.audio.state().karaoke&&!self.settings.shuffle{self.current.and_then(|c|{let i=if c+1<self.settings.tracks.len(){c+1}else if self.settings.repeat{0}else{return None;};let t=&self.settings.tracks[i];if t.path.as_ref().is_some_and(|p|p.to_string_lossy().contains("://")){return None;}Some(mixer::Next{path:t.path.clone(),demo:t.demo,id:i,gain:self.track_gain(i)})})}else{None};
         self.audio.send(Command::Prepare(next));
     }
+
+    fn karaoke_dialog(&mut self,ctx:&egui::Context){
+        if !self.karaoke_open{return;}let mut open=true;
+        egui::Window::new("Karaoke").open(&mut open).default_pos(egui::pos2(28.,130.)).default_width(445.).show(ctx,|ui|{
+            ui.label("Lower the singer's voice while the accompaniment plays.");
+            if let Some(track)=self.current.and_then(|i|self.settings.tracks.get(i)){text::label(ui,&track.title);}
+            ui.small("Local processing. Your original music files stay unchanged.");
+            ui.separator();
+            if self.karaoke.busy(){
+                ui.horizontal(|ui|{ui.spinner();ui.label("Preparing in the background");});
+                ui.add(egui::ProgressBar::new(self.karaoke.progress).show_percentage());
+                if ui.button("Cancel preparation").clicked(){self.karaoke.cancel();}
+            }else if ui.add_enabled(self.karaoke.target.is_some(),egui::Button::new(if self.karaoke.ready.is_some(){"Prepare again / check cache"}else{"Prepare current track / Retry"})).clicked(){
+                if self.audio.state().karaoke{self.audio.send(Command::Karaoke(None));}
+                self.karaoke.prepare();
+            }
+            ui.label(&self.karaoke.message);
+            ui.separator();
+            let ready=self.karaoke.ready.is_some()&&!self.karaoke.busy();
+            ui.horizontal(|ui|{
+                if ui.selectable_label(self.karaoke.original,"Original").clicked(){self.audio.send(Command::Karaoke(None));self.karaoke.original=true;}
+                if ui.add_enabled(ready,egui::Button::new("Instrumental").selected(!self.karaoke.original&&self.karaoke.level==0.)).clicked(){
+                    self.karaoke.level=0.;self.audio.shared.lock().unwrap().vocal_gain=0.;
+                    self.audio.send(Command::Karaoke(self.karaoke.ready.clone()));self.karaoke.original=false;
+                }
+            });
+            let changed=ui.add_enabled(ready,egui::Slider::new(&mut self.karaoke.level,0. ..=1.).text("Vocals").show_value(true)).changed();
+            if changed{
+                self.audio.shared.lock().unwrap().vocal_gain=self.karaoke.level;
+                if self.karaoke.original{self.audio.send(Command::Karaoke(self.karaoke.ready.clone()));self.karaoke.original=false;}
+            }
+            ui.small("0 = vocals muted; 1 = full separated vocals. Original restores the untouched mix.");
+            ui.small("Separation can leave backing vocals or soften instrumental detail.");
+            if ui.button("Clear generated karaoke files").clicked(){
+                self.audio.send(Command::Karaoke(None));
+                if let Err(e)=self.karaoke.clear(){self.karaoke.message=e;}
+            }
+            ui.collapsing("Model setup",|ui|{
+                ui.label("Install the optional local runtime and htdemucs model using KARAOKE.md.");
+                ui.label("Model: about 80 MiB; runtime: hundreds of MB (CPU), several GB (CUDA). Nothing downloads automatically.");
+                ui.hyperlink_to("Demucs model and license","https://github.com/facebookresearch/demucs");
+                ui.small("See KARAOKE.md beside the player for the setup command. Python 3.11, Demucs 4.0.1 and PyTorch 2.5.1 are required.");
+                ui.add_enabled_ui(!self.karaoke.busy(),|ui|{
+                    if ui.button("Choose Karaoke python.exe...").clicked(){if let Some(path)=rfd::FileDialog::new().add_filter("Python runtime",&["exe"]).pick_file(){self.settings.karaoke_python=Some(path.clone());self.karaoke.config.python=path;}}
+                    ui.small(self.karaoke.config.python.display().to_string());
+                    if ui.button("Choose trusted htdemucs model...").clicked(){if let Some(path)=rfd::FileDialog::new().add_filter("Demucs checkpoint",&["th"]).pick_file(){self.settings.karaoke_model=Some(path.clone());self.karaoke.config.model=path;self.karaoke.ready=None;self.audio.send(Command::Karaoke(None));}}
+                    ui.small(self.karaoke.config.model.display().to_string());
+                    if ui.checkbox(&mut self.karaoke.config.cpu,"Use CPU (otherwise use CUDA when available)").changed(){self.settings.karaoke_cpu=self.karaoke.config.cpu;}
+                });
+            });
+        });self.karaoke_open=open;
+    }
+
     fn listening_dialog(&mut self,ctx:&egui::Context){
         if !self.listening_open{return;}let mut open=true;
         egui::Window::new("Listening quality").open(&mut open).default_width(400.).show(ctx,|ui|{
@@ -419,6 +478,7 @@ impl Player {
         if s.transport(ui,"open",136.,88.,Icon::Eject,"Open music files - L").clicked(){self.open_files();}
         if s.button(ui,"shuffle",164.,89.,46.,15.,"SHUFFLE",self.settings.shuffle,"Toggle shuffle").clicked(){self.settings.shuffle=!self.settings.shuffle;}
         if s.button(ui,"repeat",212.,89.,28.,15.,"REP",self.settings.repeat,"Repeat playlist").clicked(){self.settings.repeat=!self.settings.repeat;}
+        if s.button(ui,"karaoke",110.,14.,65.,8.,"KARAOKE",state.karaoke,"Prepare vocals / Instrumental / Original").clicked(){self.karaoke_open=true;}
         s.fill(243.,94.,4.,4.,if self.settings.repeat{GREEN}else{DIM});
         if s.button(ui,"themes",247.,89.,17.,17.,"",false,"Themes - choose from 10 classic looks").clicked(){self.themes_open=true;}
         s.logo(249.,91.,13.);
@@ -502,6 +562,7 @@ impl Player {
     fn dialogs(&mut self,ctx:&egui::Context) {
         self.library_dialog(ctx);
         self.queue_dialog(ctx);
+        self.karaoke_dialog(ctx);
         self.listening_dialog(ctx);
         self.creative_dialogs(ctx);
         if self.menu {
@@ -513,6 +574,7 @@ impl Player {
                 if text::button(ui,"Visualizer...").clicked(){self.visualizer_open=true;self.menu=false;}
                 if text::button(ui,"Theme editor...").clicked(){self.theme_draft=themes::Palette::from_theme(self.active_theme());self.theme_editor=true;self.menu=false;}
                 if text::button(ui,"Internet radio...").clicked(){self.radio_open=true;self.menu=false;}
+                if text::button(ui,"Karaoke vocal control...").clicked(){self.karaoke_open=true;self.menu=false;}
                 if text::button(ui,"Listening quality and custom EQ...").clicked(){self.listening_open=true;self.menu=false;}
                 if text::button(ui,"Queue and saved playlists...").clicked(){self.queue_open=true;self.menu=false;}
                 text::label(ui,"Audio output");
@@ -702,6 +764,10 @@ impl eframe::App for Player {
         {let mut audio=self.audio.shared.lock().unwrap();audio.enabled=self.settings.eq_on;audio.bands=self.settings.bands;audio.preamp=self.settings.preamp;}
         let state=self.audio.state();
         if self.loaded{self.audio.send(Command::Quality(self.current.map(|i|self.track_gain(i)).unwrap_or(1.),self.settings.crossfade));}
+        self.karaoke.track(if self.loaded{self.current.and_then(|i|self.settings.tracks.get(i)).and_then(|t|t.path.clone())}else{None});
+        self.karaoke.poll();
+        if state.karaoke&&self.karaoke.ready.is_none(){self.audio.send(Command::Karaoke(None));}
+        self.karaoke.original=!state.karaoke;
         self.prepare_next();
         if let Some(media)=self.media.as_mut(){media.update(state.playing,self.current.and_then(|i|self.settings.tracks.get(i)).map(|t|t.title.clone()).unwrap_or_else(||"Winamp Craft".into()));}
         if state.playing&&state.position>0.2&&!self.history_recorded{if let Some(t)=self.current.and_then(|i|self.settings.tracks.get(i)){self.settings.history.push(t.clone());if self.settings.history.len()>200{self.settings.history.remove(0);}self.history_recorded=true;}}
@@ -820,4 +886,3 @@ mod settings_tests {
         assert_eq!(restored.theme,8);assert!(!restored.close_to_tray);assert_eq!(restored.tracks[0].title,"Saved song");
     }
 }
-

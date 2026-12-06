@@ -6,3 +6,5 @@ eframe / egui (MIT OR Apache-2.0), image (MIT OR Apache-2.0), rfd (MIT), serde a
 Transitive dependencies and exact versions are recorded in Cargo.lock.
 Dependency source packages contain their full license texts. Packaging collects these into THIRD_PARTY_LICENSES.txt.
 Windows Media Foundation, waveOut, Windows Imaging Component and system media controls are Windows components; codec availability depends on Windows installation.
+
+Optional Karaoke: Demucs 4.0.1 and PyTorch are installed separately by the user; code, runtime and model weights are not bundled. See KARAOKE.md for upstream licenses, download estimates and the decision against checkpoint redistribution.

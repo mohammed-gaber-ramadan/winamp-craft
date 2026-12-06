@@ -8,7 +8,7 @@ if (!$Isolated) {
     if ([Windows.Forms.MessageBox]::Show('Uninstall Winamp Craft? Your music, settings and playlists will be kept.', 'Winamp Craft', 'YesNo') -ne 'Yes') { exit 0 }
 }
 # Remove only the installed, explicitly named files. Never recursively delete user folders.
-foreach ($name in @('Winamp Craft.exe', 'README.txt', 'THIRD_PARTY_NOTICES.txt', 'THIRD_PARTY_LICENSES.txt', 'uninstall.ps1')) {
+foreach ($name in @('Winamp Craft.exe', 'README.txt', 'THIRD_PARTY_NOTICES.txt', 'THIRD_PARTY_LICENSES.txt', 'KARAOKE.md', 'karaoke-setup.ps1', 'uninstall.ps1')) {
     $path = Join-Path $Destination $name
     if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
 }

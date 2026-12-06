@@ -10,6 +10,7 @@ if (!(Test-Path -LiteralPath $exe)) { throw "Build the $Configuration player fir
 foreach ($folder in @($payload,$portable)) {
     Copy-Item -LiteralPath $exe -Destination (Join-Path $folder 'Winamp Craft.exe') -Force
     Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination (Join-Path $folder 'README.txt') -Force
+    foreach ($name in @('KARAOKE.md','karaoke-setup.ps1')) { Copy-Item -LiteralPath (Join-Path $root $name) -Destination $folder -Force }
     Copy-Item -LiteralPath (Join-Path $root 'THIRD_PARTY_NOTICES.txt') -Destination $folder -Force
 }
 Set-Content -LiteralPath (Join-Path $portable 'portable.txt') -Value 'Keep settings beside this executable.'
@@ -26,7 +27,7 @@ foreach ($package in $packages) {
 [IO.File]::WriteAllText($licenseFile, $licenses.ToString())
 foreach ($folder in @($payload,$portable)) { Copy-Item -LiteralPath $licenseFile -Destination $folder -Force }
 $zip = Join-Path $dist "Winamp-Craft-$version-Portable.zip"
-Compress-Archive -LiteralPath (Join-Path $portable 'Winamp Craft.exe'),(Join-Path $portable 'portable.txt'),(Join-Path $portable 'README.txt'),(Join-Path $portable 'THIRD_PARTY_NOTICES.txt'),(Join-Path $portable 'THIRD_PARTY_LICENSES.txt') -DestinationPath $zip -Force
+Compress-Archive -LiteralPath (Join-Path $portable 'Winamp Craft.exe'),(Join-Path $portable 'portable.txt'),(Join-Path $portable 'README.txt'),(Join-Path $portable 'THIRD_PARTY_NOTICES.txt'),(Join-Path $portable 'THIRD_PARTY_LICENSES.txt'),(Join-Path $portable 'KARAOKE.md'),(Join-Path $portable 'karaoke-setup.ps1') -DestinationPath $zip -Force
 $setup = Join-Path $dist "Winamp-Craft-$version-Setup.exe"
 $sed = @"
 [Version]
@@ -58,6 +59,8 @@ FILE2="THIRD_PARTY_NOTICES.txt"
 FILE3="install.ps1"
 FILE4="uninstall.ps1"
 FILE5="THIRD_PARTY_LICENSES.txt"
+FILE6="KARAOKE.md"
+FILE7="karaoke-setup.ps1"
 [SourceFiles]
 SourceFiles0=.\
 [SourceFiles0]
@@ -67,6 +70,8 @@ SourceFiles0=.\
 %FILE3%=
 %FILE4%=
 %FILE5%=
+%FILE6%=
+%FILE7%=
 "@
 $sedPath = Join-Path $payload 'setup.sed'
 Set-Content -LiteralPath $sedPath -Value $sed -Encoding ASCII
