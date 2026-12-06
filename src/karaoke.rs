@@ -55,11 +55,31 @@ fn stamp(path: &Path) -> Stamp {
 }
 pub enum Event {
     Progress(f32, String),
+    Backend(String, Option<String>),
+    ResultOrigin(ResultOrigin),
     Ready(Stems, String),
     Error(String),
     Missing,
 
 }
+#[derive(Clone, Debug, Default)]
+pub struct ResultOrigin {
+    pub backend: String,
+    pub device: String,
+    pub seconds: Option<f32>,
+    pub cached: bool,
+}
+impl ResultOrigin {
+    pub fn label(&self) -> &str { match self.backend.as_str() { "cpu" => "CPU", "cuda" => "NVIDIA GPU", _ => "Unknown processor" } }
+    pub fn status(&self) -> String {
+        if self.cached { format!("Karaoke ready · Using saved result from {}", self.label()) }
+        else {
+            let device=if self.backend=="cuda" && !self.device.is_empty() { &self.device } else { self.label() };
+            match self.seconds { Some(s)=>format!("Karaoke ready · Processed on {device} in {s:.1} s"),None=>format!("Karaoke ready · Processed on {device}") }
+        }
+    }
+}
+pub fn device_label(cpu: bool) -> &'static str { if cpu { "CPU" } else { "NVIDIA GPU" } }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Mode { #[default] Original, Reduced, Instrumental }
 impl Mode {
@@ -75,6 +95,10 @@ pub struct Karaoke {
     pub ready: Option<Stems>,
     pub message: String,
     pub progress: f32,
+    pub result_origin: Option<ResultOrigin>,
+    pub running_backend: Option<String>,
+    pub details: String,
+    pub fallback: bool,
     stamp: Option<(Stamp, Stamp)>,
     pub level: f32,
     pub mode: Mode,
@@ -90,6 +114,10 @@ impl Default for Karaoke {
             ready: None,
             message: "Prepare a local song to adjust its vocals.".into(),
             progress: 0.,
+            result_origin: None,
+            running_backend: None,
+            details: String::new(),
+            fallback: false,
             level: 0.5,
             mode: Mode::Original,
             notification: None,
@@ -104,6 +132,24 @@ impl Drop for Karaoke {
     }
 }
 impl Karaoke {
+    pub fn status(&self) -> String {
+        if self.busy() {
+            if self.fallback { return "GPU processing couldn’t continue. Retrying on CPU.".into(); }
+            if let Some(backend)=&self.running_backend { return format!("Separating vocals on {}", if backend=="cuda" {"NVIDIA GPU"} else if backend=="cpu" {"CPU"} else {"Unknown processor"}); }
+            return self.message.clone();
+        }
+        if self.message.starts_with("Karaoke ready") { if let Some(origin)=&self.result_origin { return origin.status(); } }
+        if self.message.starts_with("Prepare") { return format!("Prepare this track using {}",device_label(self.config.cpu)); }
+        if self.message.contains("Original playback is available.") { return "Preparation couldn’t finish. Open Details to retry.".into(); }
+        self.message.clone()
+    }
+    /// Preference changes affect the next job only: no cancellation, lookup or audio command.
+    pub fn select_device(&mut self, cpu:bool) {
+        self.config.cpu=cpu;
+        let base=crate::karaoke_setup::installed(!cpu).or_else(||cpu.then(crate::karaoke_setup::discover));
+        if let Some(base)=base { self.config.python=base.join("karaoke-runtime/Scripts/python.exe"); }
+    }
+
     pub fn busy(&self) -> bool {
         self.job.is_some()
     }
@@ -119,6 +165,8 @@ impl Karaoke {
             self.cancel();
             self.target = path;
             self.ready = None;
+            self.result_origin = None;
+            self.details.clear();
             self.stamp = None;
             self.progress = 0.;
             self.message = "Prepare track".into();
@@ -135,6 +183,7 @@ impl Karaoke {
         let cancel = Arc::new(AtomicBool::new(false));
         let stop = cancel.clone();
         self.progress = 0.;
+        self.running_backend=None; self.fallback=false;
         self.message = "Checking Karaoke cache…".into();
         self.job = Some(Job { origin: (self.target.clone(), self.config.model.clone(), self.target.as_deref().and_then(stamp), stamp(&self.config.model)), cancel, rx });
         thread::spawn(move || {
@@ -145,7 +194,10 @@ impl Karaoke {
                 if before != (stamp(&path), stamp(&config.model)) || stop.load(Ordering::Relaxed) { return None; }
                 Some(result)
             })();
-            let _ = tx.send(match found { Some((s,m))=>Event::Ready(s,format!("Karaoke ready · {m}")),None=>Event::Missing });
+            if let Some((s,m))=found {
+                send_origin(&tx, s.vocals.parent().unwrap(), true);
+                let _=tx.send(Event::Ready(s,format!("Karaoke ready · {m}")));
+            } else { let _=tx.send(Event::Missing); }
         });
     }
     fn start(&mut self, force: bool) {
@@ -159,7 +211,8 @@ impl Karaoke {
         let cancel = Arc::new(AtomicBool::new(false));
         let stop = cancel.clone();
         let config = self.config.clone();
-        self.message = "Checking source and model...".into();
+        self.running_backend=None; self.fallback=false; self.details.clear();
+        self.message = "Reading track".into();
         self.job = Some(Job { origin: (self.target.clone(), self.config.model.clone(), self.target.as_deref().and_then(stamp), stamp(&self.config.model)), cancel, rx });
         thread::spawn(move || {
             if let Err(e) = prepare_with_worker_mode(&path, &config, &stop, &tx, include_str!("karaoke_worker.py"), force) {
@@ -195,6 +248,8 @@ impl Karaoke {
                     self.progress = p;
                     self.message = m;
                 }
+                Event::Backend(backend, reason) => { self.running_backend=Some(backend); if let Some(reason)=reason {self.fallback=true;self.details=reason;} }
+                Event::ResultOrigin(origin) => { self.result_origin=Some(origin); }
                 Event::Ready(stems, m) => {
                     if self.target.as_ref() != Some(&stems.source) { continue; }
                     self.notification = Some(format!("Karaoke ready: {}", stems.source.file_name().unwrap_or_default().to_string_lossy()));
@@ -206,6 +261,7 @@ impl Karaoke {
                 }
                 Event::Missing => { self.ready = None; self.message = "Prepare track — no valid cached separation.".into(); self.job = None; }
                 Event::Error(e) => {
+                    self.details=e.clone();
                     self.message = format!("{e} Original playback is available.");
                     self.job = None;
                 }
@@ -216,6 +272,7 @@ impl Karaoke {
     pub fn clear(&mut self) -> Result<(), String> {
         self.cancel();
         self.ready = None;
+        self.result_origin = None;
         self.mode = Mode::Original;
         let root = &self.config.cache;
         if root.exists() {
@@ -284,10 +341,9 @@ fn fingerprint(path: &Path, cancel: &AtomicBool) -> Result<String, String> {
     Ok(format!("{size:x}-{hash:016x}"))
 }
 fn key(source: &Path, model: &Path, cancel: &AtomicBool) -> Result<String, String> {
-    let mut adapter = 14695981039346656037u64;
-    for b in include_bytes!("karaoke_worker.py") {
-        adapter = (adapter ^ *b as u64).wrapping_mul(1099511628211);
-    }
+    // Reporting-only worker edits retain the previous audio adapter identity.
+    // Bump PIPELINE for changes to inference, model or audio format.
+    let adapter = 0x9a68cb6cd9af5489u64;
     Ok(format!(
         "{PIPELINE}-{adapter:x}-{}-{}",
         fingerprint(source, cancel)?,
@@ -300,8 +356,22 @@ struct Manifest {
     frames: u64,
     backend: String,
     device: String,
+    #[serde(default)]
+    seconds: Option<f32>,
     vocals: String,
     accompaniment: String,
+}
+fn send_origin(tx:&mpsc::Sender<Event>,root:&Path,cached:bool) {
+    if let Some(m)=fs::read(root.join("manifest.json")).ok().and_then(|b|serde_json::from_slice::<Manifest>(&b).ok()) {
+        let _=tx.send(Event::ResultOrigin(ResultOrigin { backend:m.backend,device:m.device,seconds:m.seconds,cached }));
+    }
+}
+fn worker_progress(line:&str,tx:&mpsc::Sender<Event>,detail:&mut String) {
+    if let Ok(v)=serde_json::from_str::<serde_json::Value>(line) {
+        if let Some(error)=v["error"].as_str(){*detail=error.into();}
+        if let Some(backend)=v["backend"].as_str(){let _=tx.send(Event::Backend(backend.into(),v["fallback_reason"].as_str().map(str::to_owned)));}
+        if let Some(message)=v["message"].as_str(){let _=tx.send(Event::Progress(v["progress"].as_f64().unwrap_or(0.2) as f32,message.into()));}
+    }
 }
 fn cached(root: &Path, key: &str, source: &Path, cancel: &AtomicBool) -> Option<(Stems, String)> {
     let m: Manifest = serde_json::from_slice(&fs::read(root.join("manifest.json")).ok()?).ok()?;
@@ -444,6 +514,7 @@ fn prepare_with_worker_mode(source: &Path, config: &Config, cancel: &AtomicBool,
     let root = config.cache.join(&key);
     if let Some((stems, message)) = (!force).then(|| cached(&root, &key, source, cancel)).flatten() {
         check(cancel)?;
+        send_origin(tx,&root,true);
         let _ = tx.send(Event::Ready(
             stems,
             format!("{message}; ready in {:.2}s", start.elapsed().as_secs_f32()),
@@ -511,17 +582,7 @@ fn prepare_with_worker_mode(source: &Path, config: &Config, cancel: &AtomicBool,
             return Err("Canceled".into());
         }
         for line in progress_rx.try_iter() {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
-                if let Some(error) = v["error"].as_str() {
-                    detail = error.to_owned();
-                }
-                if let Some(message) = v["message"].as_str() {
-                    let _ = tx.send(Event::Progress(
-                        v["progress"].as_f64().unwrap_or(0.2) as f32,
-                        format!("{message} ({})", v["backend"].as_str().unwrap_or("loading")),
-                    ));
-                }
-            }
+            worker_progress(&line,tx,&mut detail);
         }
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -536,11 +597,7 @@ fn prepare_with_worker_mode(source: &Path, config: &Config, cancel: &AtomicBool,
     };
     let _ = reader.join();
     for line in progress_rx.try_iter() {
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
-            if let Some(error) = v["error"].as_str() {
-                detail = error.to_owned();
-            }
-        }
+        worker_progress(&line,tx,&mut detail);
     }
     if !status.success() {
         if detail.is_empty() {
@@ -566,7 +623,8 @@ fn prepare_with_worker_mode(source: &Path, config: &Config, cancel: &AtomicBool,
         key: key.clone(),
         frames,
         backend: result["backend"].as_str().unwrap_or("unknown").into(),
-        device: if !config.cpu && result["backend"].as_str()==Some("cpu") { format!("{} · CPU fallback (CUDA unavailable or failed)",result["device"].as_str().unwrap_or("CPU")) } else { result["device"].as_str().unwrap_or("unknown").into() },
+        device: result["device"].as_str().unwrap_or("unknown").into(),
+        seconds: Some(start.elapsed().as_secs_f32()),
         vocals: fingerprint(&scratch.0.join("vocals.f32"), cancel)?,
         accompaniment: fingerprint(&scratch.0.join("accompaniment.f32"), cancel)?,
     };
@@ -594,6 +652,7 @@ fn prepare_with_worker_mode(source: &Path, config: &Config, cancel: &AtomicBool,
     }
     fs::rename(&scratch.0, &root).map_err(io)?;
     if let Some((stems, message)) = cached(&root, &key, source, cancel) {
+        send_origin(tx,&root,false);
         let _ = tx.send(Event::Ready(
             stems,
             format!(

@@ -37,6 +37,10 @@ def separate(input_path, model_path, output, requested="auto"):
     normalized = (mix - mean) / std
     backend = "cuda" if requested != "cpu" and torch.cuda.is_available() else "cpu"
 
+    if requested != "cpu" and backend == "cpu":
+        report(backend="cpu", fallback_reason="CUDA is unavailable in the selected runtime.",
+               message="Retrying on CPU")
+
     def progress(items, **_):
         total = len(items)
         for index, item in enumerate(items):
@@ -55,10 +59,10 @@ def separate(input_path, model_path, output, requested="auto"):
 
     try:
         stems = infer(backend)
-    except RuntimeError:
+    except RuntimeError as error:
         if backend != "cuda":
             raise
-        report(message="GPU unavailable during processing; retrying on CPU", backend="cpu")
+        report(message="Retrying on CPU", backend="cpu", fallback_reason=str(error))
         backend = "cpu"
         model.to("cpu")
         torch.cuda.empty_cache()

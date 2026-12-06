@@ -27,21 +27,26 @@ pub fn kill_tree(child:&mut std::process::Child) {
     command.args(["/PID",&child.id().to_string(),"/T","/F"]).stdout(Stdio::null()).stderr(Stdio::null());
     hidden(&mut command); let _=command.status(); let _=child.kill(); let _=child.wait();
 }
-enum Event { Status(String,Option<f32>), Done(Result<(Config,String),String>) }
+enum Event { Status(String,Option<f32>), Done(Result<(Config,String,bool),String>) }
 struct Job { cancel:Arc<AtomicBool>, rx:mpsc::Receiver<Event> }
 pub struct Setup {
     pub message:String,
     pub details:String,
     pub progress:Option<f32>,
     pub verified:bool,
+    pub gpu_ready:bool,
     pub device:Option<String>,
     pub checked:bool,
-    device_rx:mpsc::Receiver<Option<String>>,
+    device_rx:mpsc::Receiver<(Option<String>,bool)>,
     pub completed:Option<Config>,
     job:Option<Job>,
 }
 impl Default for Setup {
-    fn default()->Self { let (tx,rx)=mpsc::channel(); thread::spawn(move||{let mut c=Command::new("nvidia-smi.exe");c.args(["--query-gpu=name","--format=csv,noheader"]);hidden(&mut c);let device=c.output().ok().filter(|o|o.status.success()).map(|o|String::from_utf8_lossy(&o.stdout).trim().to_owned()).filter(|s|!s.is_empty());let _=tx.send(device);}); Self{message:"Set up Karaoke to prepare local tracks.".into(),details:String::new(),progress:None,verified:false,device:None,checked:false,device_rx:rx,completed:None,job:None} }
+    fn default()->Self { let (tx,rx)=mpsc::channel(); thread::spawn(move||{let mut c=Command::new("nvidia-smi.exe");c.args(["--query-gpu=name","--format=csv,noheader"]);hidden(&mut c);let device=c.output().ok().filter(|o|o.status.success()).map(|o|String::from_utf8_lossy(&o.stdout).trim().to_owned()).filter(|s|!s.is_empty());let gpu_ready=installed(true).is_some_and(|base|{
+        let mut command=Command::new(base.join("karaoke-runtime/Scripts/python.exe"));
+        command.args(["-I","-c",include_str!("karaoke_verify.py")]).arg(base.join("karaoke-models/955717e8.th")).arg("--gpu");
+        hidden(&mut command);command.output().is_ok_and(|o|o.status.success())
+    });let _=tx.send((device,gpu_ready));}); Self{message:"Set up Karaoke to prepare local tracks.".into(),details:String::new(),progress:None,verified:false,gpu_ready:false,device:None,checked:false,device_rx:rx,completed:None,job:None} }
 }
 impl Drop for Setup { fn drop(&mut self){self.cancel();} }
 impl Setup {
@@ -72,18 +77,18 @@ impl Setup {
         });
     }
     pub fn poll(&mut self) {
-        if let Ok(device)=self.device_rx.try_recv(){self.device=device;}
+        if let Ok((device,gpu_ready))=self.device_rx.try_recv(){if device.is_some(){self.device=device;}self.gpu_ready|=gpu_ready;}
         let events:Vec<_>=self.job.as_ref().map(|j|j.rx.try_iter().collect()).unwrap_or_default();
         for event in events {match event {
             Event::Status(message,progress)=>{self.message=message;self.progress=progress;},
             Event::Done(result)=>{
                 self.job=None;self.progress=None;
-                match result {Ok((config,message))=>{self.verified=true;self.message=message;self.completed=Some(config);},Err(e)=>{self.details=e;self.message="Setup needs attention. Check your connection and available space, then retry. Existing CPU setup is unchanged.".into();}}
+                match result {Ok((config,message,gpu_ready))=>{if !config.cpu{self.gpu_ready=gpu_ready;}if gpu_ready {self.device=message.strip_prefix("Ready · ").map(str::to_owned).or(self.device.take());}self.verified=true;self.message=message;self.completed=Some(config);},Err(e)=>{self.details=e;self.message="Setup needs attention. Check your connection and available space, then retry. Existing CPU setup is unchanged.".into();}}
             }
         }}
     }
 }
-fn run(mut config:Config, install:Option<bool>,cancel:&AtomicBool,tx:&mpsc::Sender<Event>)->Result<(Config,String),String>{
+fn run(mut config:Config, install:Option<bool>,cancel:&AtomicBool,tx:&mpsc::Sender<Event>)->Result<(Config,String,bool),String>{
     let id=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
     let root=if let Some(gpu)=install {user_root().join(format!("{}-{id}",if gpu{"gpu"}else{"cpu"}))}else{config.cache.join(format!("verify-{id}"))};
     fs::create_dir_all(&root).map_err(|e|e.to_string())?;
@@ -111,14 +116,14 @@ fn run(mut config:Config, install:Option<bool>,cancel:&AtomicBool,tx:&mpsc::Send
     command.stdout(Stdio::from(log.try_clone().map_err(|e|e.to_string())?)).stderr(Stdio::from(log)).stdin(Stdio::null());
     hidden(&mut command);
     let mut child=command.spawn().map_err(|e|format!("Cannot start setup: {e}"))?;
-    let start=Instant::now(); let mut last=String::new(); let mut verified_message=None;
+    let start=Instant::now(); let mut last=String::new(); let mut verified_message=None; let mut gpu_ready=false;
     let status=loop{
         if cancel.load(Ordering::Relaxed){kill_tree(&mut child);return Err("Canceled".into());}
         // Only the bounded tail is needed, even during a verbose pip install.
         let output=tail(&log_path);
         for line in output.lines(){
             if let Ok(value)=serde_json::from_str::<Value>(line){
-                if value["verified"].as_bool()==Some(true){verified_message=value["message"].as_str().map(str::to_owned);}
+                if value["verified"].as_bool()==Some(true){verified_message=value["message"].as_str().map(str::to_owned);gpu_ready=value["cpu"].as_bool()==Some(false);}
             }
         }
         if let Some(line)=output.lines().rev().find(|line|line.starts_with('{')){
@@ -138,7 +143,7 @@ fn run(mut config:Config, install:Option<bool>,cancel:&AtomicBool,tx:&mpsc::Send
     // Read once more after process exit, so a fast verifier's final result cannot be missed.
     let output=tail(&log_path);
     for line in output.lines(){
-        if let Ok(v)=serde_json::from_str::<Value>(line){if v["verified"].as_bool()==Some(true){verified_message=v["message"].as_str().map(str::to_owned);if let Some(cpu)=v["cpu"].as_bool(){config.cpu=cpu;}}}
+        if let Ok(v)=serde_json::from_str::<Value>(line){if v["verified"].as_bool()==Some(true){verified_message=v["message"].as_str().map(str::to_owned);gpu_ready=v["cpu"].as_bool()==Some(false);}}
     }
     if !status.success(){return Err(output.chars().rev().take(1800).collect::<String>().chars().rev().collect());}
     let message=verified_message.ok_or("Runtime did not confirm model verification")?;
@@ -149,7 +154,7 @@ fn run(mut config:Config, install:Option<bool>,cancel:&AtomicBool,tx:&mpsc::Send
         fs::write(&pending,serde_json::to_vec(&root).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
         fs::rename(pending,marker).map_err(|e|e.to_string())?;
     }else{let _=fs::remove_dir_all(&root);}
-    Ok((config,message))
+    Ok((config,message,gpu_ready))
 }
 fn tail(path:&Path)->String {
     use std::io::{Read,Seek,SeekFrom};

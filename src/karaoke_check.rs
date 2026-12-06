@@ -15,6 +15,7 @@ pub fn run(args:&[String])->Result<(),String>{
         let base=crate::karaoke_setup::installed(true).ok_or("No verified GPU runtime installed")?;
         karaoke.config.python=base.join("karaoke-runtime/Scripts/python.exe");karaoke.config.model=base.join("karaoke-models/955717e8.th");karaoke.config.cpu=false;
     }
+    let mut statuses=Vec::new();
     let start=Instant::now();karaoke.track(Some(source.clone()));
     wait(||{karaoke.poll();!karaoke.busy()})?;
     let cache_hit=karaoke.ready.is_some();
@@ -37,13 +38,19 @@ pub fn run(args:&[String])->Result<(),String>{
         karaoke.mode=Mode::Original;
         karaoke.reprocess();let start=Instant::now();
         while karaoke.busy(){
-            let poll=Instant::now();karaoke.poll();assert!(poll.elapsed()<Duration::from_millis(100),"UI polling blocked");
+            let poll=Instant::now();karaoke.poll();let status=karaoke.status();if statuses.last()!=Some(&status){statuses.push(status);}assert!(poll.elapsed()<Duration::from_millis(100),"UI polling blocked");
             if start.elapsed()>Duration::from_secs(1200){karaoke.cancel();return Err("Preparation timed out".into());}
             thread::sleep(Duration::from_millis(10));
         }
         if karaoke.mode!=Mode::Original{return Err("Preparation changed selected mode".into());}
     }
     let preparation_seconds=start.elapsed().as_secs_f32();
+    let final_status=karaoke.status();
+    if let Some(i)=args.iter().position(|a|a=="--expect-backend") {
+        if karaoke.result_origin.as_ref().map(|o|&o.backend)!=args.get(i+1){return Err(format!("Unexpected result origin: {final_status}"));}
+    }
+    if args.iter().any(|a|a=="--expect-fallback") && !karaoke.fallback {return Err("Expected observed CPU fallback".into());}
+
     let stems=karaoke.ready.clone().ok_or_else(||karaoke.message.clone())?;
     let audio=Audio::new();
     {let mut s=audio.shared.lock().unwrap();s.volume=0.42;s.bands=[1.,2.,3.,2.,1.,0.,-1.,-2.,-1.,0.];s.preamp=-3.;s.enabled=true;}
@@ -71,6 +78,11 @@ pub fn run(args:&[String])->Result<(),String>{
     let paused=audio.state().position;thread::sleep(Duration::from_millis(100));
     if (audio.state().position-paused).abs()>0.03{return Err("Paused lyrics clock moved".into());}
     audio.send(Command::Pause);wait(||audio.state().position>paused+0.1)?;
+    let saved=karaoke.ready.clone();let origin=karaoke.status();let selected=karaoke.config.cpu;
+    karaoke.select_device(!selected);
+    thread::sleep(Duration::from_millis(150));karaoke.poll();
+    if karaoke.busy()||karaoke.ready!=saved||karaoke.status()!=origin||!audio.state().playing||audio.state().position<=paused {return Err("Device preference interrupted playback or changed saved result".into());}
+    karaoke.select_device(selected);
     audio.send(Command::Karaoke(None));wait(||!audio.state().karaoke&&!audio.state().loading)?;
     if !audio.state().playing{return Err("Playing mode switch paused playback".into());}
     audio.send(Command::Pause);wait(||!audio.state().playing)?;
@@ -88,7 +100,8 @@ pub fn run(args:&[String])->Result<(),String>{
     if fs::read(&source).map_err(|e|e.to_string())?!=before{return Err("Original file changed".into());}
     fs::write(report,serde_json::to_vec_pretty(&serde_json::json!({
         "track":source,"automatic_cache_hit":cache_hit,"lookup_seconds":lookup_seconds,
-        "total_ready_seconds":preparation_seconds,"status":karaoke.message,
+        "total_ready_seconds":preparation_seconds,"status":final_status,"status_transitions":statuses,"fallback":karaoke.fallback,"details":karaoke.details,
+        "processor_switch_preserves_playback_and_result":"PASS",
         "modes_pause_resume_seek_volume_eq":"PASS","near_end_seek_modes":"PASS",
         "original_duration_seconds":original_duration,"stem_duration_seconds":stem_duration,
         "background_cancel_retry":background_cancel_retry,"timed_lyrics_lines":timed_lines,"lyrics_status":lyrics.message,"source_unchanged":true

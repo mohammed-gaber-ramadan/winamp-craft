@@ -1,0 +1,24 @@
+{
+  "automatic_cache_hit": false,
+  "background_cancel_retry": false,
+  "details": "CUDA is unavailable in the selected runtime.",
+  "fallback": true,
+  "lookup_seconds": 0.1074099987745285,
+  "lyrics_status": "Click a timed line to seek.",
+  "modes_pause_resume_seek_volume_eq": "PASS",
+  "near_end_seek_modes": "PASS",
+  "original_duration_seconds": 8.0,
+  "processor_switch_preserves_playback_and_result": "PASS",
+  "source_unchanged": true,
+  "status": "Karaoke ready · Processed on CPU in 15.2 s",
+  "status_transitions": [
+    "Reading track",
+    "Loading local separation model...",
+    "GPU processing couldn’t continue. Retrying on CPU.",
+    "Karaoke ready · Processed on CPU in 15.2 s"
+  ],
+  "stem_duration_seconds": 8.0,
+  "timed_lyrics_lines": 3,
+  "total_ready_seconds": 15.446256637573242,
+  "track": "D:\\Craft Anything Projects\\Winamp Craft/app/target/karaoke-media/English test.wav"
+}

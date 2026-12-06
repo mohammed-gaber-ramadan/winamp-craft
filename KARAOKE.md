@@ -13,7 +13,9 @@ Switching modes preserves position, pause/play state, volume and EQ. Preparation
 
 The player checks its existing cache automatically when a local track changes and when Karaoke opens. Full source/model/stem content validation runs on a background worker. A valid hit shows **Karaoke ready**, without starting Python or separation. The original Demucs worker and cache identity were retained, so existing compatible results remain reusable.
 
-If a result is missing or invalid, choose **Prepare track**. **Reprocess** explicitly runs separation again; a failure or cancellation retains any previously valid result. The progress view reports Reading track, Separating vocals and Saving result, with measurable progress. Closing the panel leaves preparation running. Reopen it for status and Cancel preparation; completion posts a notice in the player without changing playback.
+Use **Processing device** at the top to choose **CPU** or **NVIDIA GPU** for future preparation. The detected GPU name and acceleration readiness appear beneath it. Changing this choice never starts reprocessing or interrupts playback. A saved result keeps its actual processor origin, even if a different processor is now selected.
+
+If a result is missing or invalid, choose **Prepare on CPU** or **Prepare on NVIDIA GPU**. **Reprocess on CPU / NVIDIA GPU** explicitly runs separation again; a failure or cancellation retains any previously valid result. The progress view reports Reading track, Separating vocals and Saving result, with measurable progress. Closing the panel leaves preparation running. Reopen it for status and Cancel preparation; completion posts a notice in the player without changing playback.
 
 Changing tracks cancels the old job and disconnects its events. A stale result cannot attach to another track. Source/model content changes invalidate cache keys; size/time changes also invalidate active results. Original files are read-only.
 
@@ -56,4 +58,4 @@ Cache keys include complete source/model content and pipeline/adapter identity; 
 
 No Python distribution, model, checkpoint or test media is bundled with the player. The first-party worker/verifier/setup script are embedded. [Demucs and its MIT license](https://github.com/facebookresearch/demucs), the [official checkpoint manifest](https://github.com/facebookresearch/demucs/blob/main/demucs/remote/files.txt), and [PyTorch installation versions](https://pytorch.org/get-started/previous-versions/) describe upstream components. Checkpoint redistribution remains excluded; review upstream rights/notices before any future bundled distribution.
 
-See KARAOKE_VERIFICATION.md for actual results and remaining acceptance. Environment defaults WINAMP_KARAOKE_PYTHON, WINAMP_KARAOKE_MODEL and WINAMP_KARAOKE_CACHE support isolated diagnostics without changing the person's settings.
+See KARAOKE_UX_VERIFICATION.md for processor UX checks and screenshots, and KARAOKE_VERIFICATION.md for earlier actual results and remaining acceptance. Environment defaults WINAMP_KARAOKE_PYTHON, WINAMP_KARAOKE_MODEL and WINAMP_KARAOKE_CACHE support isolated diagnostics without changing the person's settings.

@@ -1,0 +1,24 @@
+{
+  "automatic_cache_hit": false,
+  "background_cancel_retry": false,
+  "details": "",
+  "fallback": false,
+  "lookup_seconds": 0.11811230331659317,
+  "lyrics_status": "Click a timed line to seek.",
+  "modes_pause_resume_seek_volume_eq": "PASS",
+  "near_end_seek_modes": "PASS",
+  "original_duration_seconds": 8.0,
+  "processor_switch_preserves_playback_and_result": "PASS",
+  "source_unchanged": true,
+  "status": "Karaoke ready · Processed on NVIDIA GeForce RTX 3070 Laptop GPU in 8.8 s",
+  "status_transitions": [
+    "Reading track",
+    "Loading local separation model...",
+    "Separating vocals on NVIDIA GPU",
+    "Karaoke ready · Processed on NVIDIA GeForce RTX 3070 Laptop GPU in 8.8 s"
+  ],
+  "stem_duration_seconds": 8.0,
+  "timed_lyrics_lines": 3,
+  "total_ready_seconds": 9.043227195739746,
+  "track": "D:\\Craft Anything Projects\\Winamp Craft/app/target/karaoke-media/English test.wav"
+}

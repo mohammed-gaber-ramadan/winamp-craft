@@ -118,8 +118,11 @@ impl Player {
         if let Some(path)=settings.karaoke_python.as_ref().filter(|path|path.is_file()){karaoke.config.python=path.clone();}
         if let Some(path)=settings.karaoke_model.as_ref().filter(|path|path.is_file()){karaoke.config.model=path.clone();}
         karaoke.config.cpu=settings.karaoke_cpu;
+        if screenshot.is_some() && preview_args.iter().any(|a|a=="--gpu-preview") {karaoke.select_device(false);}
+        if screenshot.is_some() && preview_args.iter().any(|a|a=="--high-dpi-preview") {cc.egui_ctx.set_pixels_per_point(2.);}
+
         karaoke.mode=settings.karaoke_mode;karaoke.level=if settings.karaoke_level.is_finite(){settings.karaoke_level.clamp(0.,1.)}else{0.3};
-        Self{karaoke,karaoke_was_open:false,karaoke_ui_check:if screenshot.is_some()&&preview_args.iter().any(|a|a=="--karaoke-ui-check"){Some((0,Instant::now(),0.))}else{None},setup:karaoke_setup::Setup::default(),lyrics:lyrics::Lyrics::default(),karaoke_open:std::env::args().any(|a|a=="--show-karaoke"),storage_error,audio,settings,current,selected:current.or(Some(0)),loaded:restore.is_some(),scroll:0,menu:false,presets:std::env::args().any(|a|a=="--show-presets"),help:false,jump:std::env::args().any(|a|a=="--show-search"),query:String::new(),shade:false,on_top:false,remaining:false,visualizer:0,notice:"L: OPEN MUSIC  |  X: PLAY DEMO".into(),notice_at:Instant::now(),screenshot,frames:0,screenshot_requested:false,last_height:0.,last_scale:0.,last_spectrum:[0.;19],rng:1796392109,error_seen:String::new(),theme_editor:std::env::args().any(|a|a=="--show-theme-editor"),theme_preview:false,theme_draft:themes::Palette::from_theme(themes::THEMES[0]),visualizer_open:std::env::args().any(|a|a=="--show-visualizer"),radio_open:std::env::args().any(|a|a=="--show-radio"),station_name:String::new(),station_url:String::new(),listening_open:std::env::args().any(|a|a=="--show-listening"),preset_name:String::new(),preset_selected:String::new(),media:None,media_attempted:false,queue_open:std::env::args().any(|a|a=="--show-queue"),playlist_name:String::new(),drag_track:None,history_recorded:false,library_open:std::env::args().any(|a|a=="--show-library"),library_tab:0,library_query:String::new(),library_selected:None,pending_metadata, rescan_requested:false,scan:None,artwork:None,themes_open:std::env::args().any(|a|a=="--show-themes"),tray,quitting:false,hidden:false,verification:if verifying{Some((0,Instant::now(),0.))}else{None}}
+        Self{karaoke,karaoke_was_open:false,karaoke_ui_check:if screenshot.is_some()&&preview_args.iter().any(|a|a=="--karaoke-ui-check"){Some((0,Instant::now(),0.))}else if screenshot.is_some()&&preview_args.iter().any(|a|a=="--prepare-preview"){Some((10,Instant::now(),0.))}else{None},setup:karaoke_setup::Setup::default(),lyrics:lyrics::Lyrics::default(),karaoke_open:std::env::args().any(|a|a=="--show-karaoke"),storage_error,audio,settings,current,selected:current.or(Some(0)),loaded:restore.is_some(),scroll:0,menu:false,presets:std::env::args().any(|a|a=="--show-presets"),help:false,jump:std::env::args().any(|a|a=="--show-search"),query:String::new(),shade:false,on_top:false,remaining:false,visualizer:0,notice:"L: OPEN MUSIC  |  X: PLAY DEMO".into(),notice_at:Instant::now(),screenshot,frames:0,screenshot_requested:false,last_height:0.,last_scale:0.,last_spectrum:[0.;19],rng:1796392109,error_seen:String::new(),theme_editor:std::env::args().any(|a|a=="--show-theme-editor"),theme_preview:false,theme_draft:themes::Palette::from_theme(themes::THEMES[0]),visualizer_open:std::env::args().any(|a|a=="--show-visualizer"),radio_open:std::env::args().any(|a|a=="--show-radio"),station_name:String::new(),station_url:String::new(),listening_open:std::env::args().any(|a|a=="--show-listening"),preset_name:String::new(),preset_selected:String::new(),media:None,media_attempted:false,queue_open:std::env::args().any(|a|a=="--show-queue"),playlist_name:String::new(),drag_track:None,history_recorded:false,library_open:std::env::args().any(|a|a=="--show-library"),library_tab:0,library_query:String::new(),library_selected:None,pending_metadata, rescan_requested:false,scan:None,artwork:None,themes_open:std::env::args().any(|a|a=="--show-themes"),tray,quitting:false,hidden:false,verification:if verifying{Some((0,Instant::now(),0.))}else{None}}
     }
     fn tell(&mut self,s:impl Into<String>){self.notice=s.into();self.notice_at=Instant::now();}
     fn play(&mut self,index:usize) {
@@ -255,6 +258,9 @@ impl Player {
         let Some((stage,started,position))=self.karaoke_ui_check else{return;};
         assert!(started.elapsed()<Duration::from_secs(60),"Karaoke GUI acceptance timed out at stage {stage}");
         match stage {
+            10 if !self.karaoke.busy()=>{self.karaoke.reprocess();self.karaoke_ui_check=Some((11,Instant::now(),0.));}
+            11 if !self.karaoke.busy()=>{assert!(self.karaoke.ready.is_some(),"{}",self.karaoke.message);self.karaoke_ui_check=None;}
+
             0 if self.setup.verified&&!self.karaoke.busy()=>{
                 self.select_karaoke_mode(karaoke::Mode::Original);
                 self.audio.send(Command::Restore(self.karaoke.target.clone(),0,0.,true));
@@ -298,27 +304,50 @@ impl Player {
             if let Some(track)=self.current.and_then(|i|self.settings.tracks.get(i)){text::label(ui,&track.title);}
             ui.small("Local processing · Your original files stay unchanged.");
             ui.separator();
+            ui.strong("Processing device");
+            let mut cpu=self.karaoke.config.cpu;
+            ui.horizontal_wrapped(|ui|{
+                ui.add_enabled_ui(!self.setup.busy(),|ui|{
+                    ui.selectable_value(&mut cpu,true,"CPU");
+                    ui.selectable_value(&mut cpu,false,"NVIDIA GPU");
+                });
+                let action=format!("{} on {}",if self.karaoke.ready.is_some(){"Reprocess"}else{"Prepare"},karaoke::device_label(cpu));
+                if ui.add_enabled(!self.karaoke.busy()&&!self.setup.busy()&&self.karaoke.target.is_some()&&self.setup.verified,egui::Button::new(action)).clicked(){
+                    if self.karaoke.ready.is_some(){self.karaoke.reprocess();}else{self.karaoke.prepare();}
+                }
+            });
+            if cpu!=self.karaoke.config.cpu {
+                self.karaoke.select_device(cpu);
+                self.settings.karaoke_cpu=cpu;
+                self.settings.karaoke_python=Some(self.karaoke.config.python.clone());
+                self.setup.verify(&self.karaoke.config);
+            }
+            if let Some(device)=&self.setup.device { ui.small(format!("NVIDIA GPU · {device}")); }
+            let gpu_status=if self.setup.gpu_ready {"GPU acceleration ready"}
+                else if self.setup.device.is_some(){"GPU needs setup · approximately 3 GB download; allow 6 GB free"}
+                else {"GPU unavailable · no accessible NVIDIA device detected"};
+            ui.small(gpu_status);
+            ui.small(format!("Selected: {} · Applies to future preparation",karaoke::device_label(self.karaoke.config.cpu)));
+            ui.separator();
+            ui.label(egui::RichText::new(self.karaoke.status()).strong().size(15.));
+            if let Some(origin)=self.karaoke.result_origin.as_ref().filter(|_|self.karaoke.ready.is_some()) {
+                ui.small(format!("Saved result: {}{}",origin.label(),if origin.backend=="cuda"{format!(" · {}",origin.device)}else{String::new()}));
+            }
             if self.karaoke.busy(){
                 ui.horizontal(|ui|{ui.spinner();ui.label(&self.karaoke.message);});
                 if self.karaoke.progress>0.{ui.add(egui::ProgressBar::new(self.karaoke.progress).show_percentage());}
                 if ui.button("Cancel preparation").clicked(){self.karaoke.cancel();}
-            }else{
-                ui.label(&self.karaoke.message);
-                ui.horizontal(|ui|{
-                    if self.karaoke.ready.is_none()&&ui.add_enabled(self.karaoke.target.is_some()&&self.setup.verified,egui::Button::new("Prepare track")).clicked(){self.karaoke.prepare();}
-                    if self.karaoke.ready.is_some()&&ui.add_enabled(self.setup.verified,egui::Button::new("Reprocess")).on_hover_text("Run separation again and replace the saved result").clicked(){self.karaoke.reprocess();}
-                });
             }
             ui.separator();
             let ready=self.karaoke.ready.is_some();
-            ui.horizontal(|ui|{
+            ui.horizontal_wrapped(|ui|{
                 for mode in [karaoke::Mode::Original,karaoke::Mode::Reduced,karaoke::Mode::Instrumental]{
                     if ui.add_enabled(mode==karaoke::Mode::Original||ready,egui::Button::new(mode.label()).selected(self.karaoke.mode==mode)).clicked(){self.select_karaoke_mode(mode);}
                 }
             });
             let mut percent=self.karaoke.level*100.;
             let label=format!("Vocals {:.0}%",percent);
-            if ui.add_enabled(ready&&self.karaoke.mode==karaoke::Mode::Reduced,egui::Slider::new(&mut percent,0. ..=100.).text(label).show_value(false)).changed(){
+            if self.karaoke.mode==karaoke::Mode::Reduced && ui.add_enabled(ready,egui::Slider::new(&mut percent,0. ..=100.).text(label).show_value(false)).changed(){
                 self.karaoke.level=percent/100.;self.settings.karaoke_level=self.karaoke.level;
                 self.audio.shared.lock().unwrap().vocal_gain=self.karaoke.level;
             }
@@ -343,33 +372,25 @@ impl Player {
             });
             self.lyrics.scrolled=current;
             ui.separator();
-            ui.label(&self.setup.message);
-            if self.setup.busy(){
-                ui.spinner();
-                if let Some(progress)=self.setup.progress{ui.add(egui::ProgressBar::new(progress).show_percentage());}
-                if ui.button("Cancel setup").clicked(){self.setup.cancel();}
-            }else{
-                if !self.setup.verified{
-                    ui.small("CPU setup: approximately 400–700 MB download; allow 2 GB free.");
-                    if ui.button("Set up Karaoke / Retry setup").clicked(){self.setup.install(&self.karaoke.config,false);}
-                    if ui.button("Check existing installation").clicked(){self.setup.verify(&self.karaoke.config);}
+            ui.collapsing("Karaoke setup",|ui|{
+                if self.setup.busy(){
+                    ui.label("Checking or setting up the processing device…");ui.spinner();
+                    if let Some(progress)=self.setup.progress{ui.add(egui::ProgressBar::new(progress).show_percentage());}
+                    if ui.button("Cancel setup").clicked(){self.setup.cancel();}
+                }else{
+                    if self.setup.verified {ui.label("Karaoke runtime ready");}
+                    else {ui.label("CPU setup: approximately 400–700 MB download; allow 2 GB free.");}
+                    ui.add_enabled_ui(!self.karaoke.busy(),|ui|{
+                        if !self.setup.verified && ui.button("Set up CPU / Retry setup").clicked(){self.setup.install(&self.karaoke.config,false);}
+                        if ui.button("Check existing installation").clicked(){self.setup.verify(&self.karaoke.config);}
+                        ui.small("GPU setup: approximately 3 GB download; allow 6 GB free. CPU stays available.");
+                        if ui.add_enabled(self.setup.device.is_some(),egui::Button::new("Set up NVIDIA GPU")).clicked(){self.setup.install(&self.karaoke.config,true);}
+                    });
                 }
-                ui.collapsing("Optional NVIDIA GPU acceleration",|ui|{
-                    ui.small("CPU is the default. Compatible NVIDIA GPUs include RTX 3070.");
-                    if let Some(device)=&self.setup.device{ui.label(device);}
-                    ui.small("GPU setup: approximately 3 GB download; allow 6 GB free. CPU stays available.");
-                    if ui.add_enabled(self.setup.device.is_some(),egui::Button::new("Set up NVIDIA GPU")).clicked(){self.setup.install(&self.karaoke.config,true);}
-                    if ui.button("Use CPU").clicked(){
-                        let config=karaoke::Config::default();self.karaoke.cancel();self.karaoke.config.python=config.python;self.karaoke.config.model=config.model;self.karaoke.config.cpu=true;self.setup.verify(&self.karaoke.config);
-                    }
-                    if let Some(base)=karaoke_setup::installed(true){
-                        if ui.button("Use installed GPU").clicked(){
-                            self.karaoke.cancel();self.karaoke.config.python=base.join("karaoke-runtime/Scripts/python.exe");self.karaoke.config.model=base.join("karaoke-models/955717e8.th");self.karaoke.config.cpu=false;self.setup.verify(&self.karaoke.config);
-                        }
-                    }
-                });
-            }
+            });
+            if !self.karaoke.details.is_empty(){ui.collapsing("Details",|ui|{ui.label(&self.karaoke.details);});}
             ui.collapsing("Advanced setup",|ui|{
+                ui.label(&self.setup.message);
                 if !self.setup.details.is_empty(){ui.collapsing("Setup details",|ui|{ui.label(&self.setup.details);});}
                 ui.add_enabled_ui(!self.karaoke.busy()&&!self.setup.busy(),|ui|{
                     if ui.button("Choose trusted Karaoke python.exe…").clicked(){if let Some(path)=rfd::FileDialog::new().add_filter("Python runtime",&["exe"]).pick_file(){self.karaoke.config.python=path;self.setup.verify(&self.karaoke.config);}}
@@ -866,9 +887,8 @@ impl eframe::App for Player {
         if let Some(message)=self.karaoke.notification.take(){self.tell(message);}
         self.setup.poll();
         if let Some(config)=self.setup.completed.take(){
-            self.karaoke.cancel();self.karaoke.config=config;
+            self.karaoke.config=config;
             self.settings.karaoke_python=Some(self.karaoke.config.python.clone());self.settings.karaoke_model=Some(self.karaoke.config.model.clone());self.settings.karaoke_cpu=self.karaoke.config.cpu;
-            self.karaoke.lookup();
         }
         self.lyrics.track(self.karaoke.target.clone());self.lyrics.poll();
         self.karaoke_ui_step();

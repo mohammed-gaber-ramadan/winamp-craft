@@ -452,7 +452,8 @@ fn existing_cpu_runtime_is_verified_and_recovers_from_failed_validation() {
     let start=Instant::now();while setup.busy(){setup.poll();assert!(start.elapsed()<Duration::from_secs(60));thread::sleep(Duration::from_millis(10));}
     assert!(setup.verified,"{}",setup.details);
     let completed=setup.completed.take().unwrap();
-    if completed.cpu { assert!(setup.message.contains("CPU fallback")); }
+    assert!(!completed.cpu,"Runtime verification must preserve the saved NVIDIA preference even when CPU fallback is needed");
+    if !setup.gpu_ready { assert!(setup.message.contains("CPU fallback")); }
 }
 
 #[test]
@@ -461,4 +462,35 @@ fn clear_rejects_original_media_or_unrelated_files_in_custom_cache() {
     let mut k=Karaoke::default();k.config.cache=root.clone();k.target=Some(stems.source.clone());
     assert!(k.clear().unwrap_err().contains("original track"));assert!(stems.source.is_file());
     k.target=None;assert!(k.clear().unwrap_err().contains("unrelated files"));assert!(stems.source.is_file());
+}
+
+#[test]
+fn processor_status_uses_worker_and_manifest_not_current_preference() {
+    let root=workspace("processor-status");let stems=fixture(&root,"Mixed English العربية 123.wav",1);
+    let model=root.join("955717e8.th");fs::write(&model,b"fixture").unwrap();
+    let mut k=Karaoke::default();k.config.model=model.clone();k.target=Some(stems.source.clone());
+    k.message="Prepare track".into();k.config.cpu=false;
+    assert_eq!(k.status(),"Prepare this track using NVIDIA GPU");
+    let (tx,rx)=mpsc::channel();k.job=Some(Job{origin:(k.target.clone(),model.clone(),stamp(&stems.source),stamp(&model)),cancel:Arc::new(AtomicBool::new(false)),rx});
+    worker_progress(r#"{"backend":"cuda","progress":0.3,"message":"Separating vocals"}"#,&tx,&mut String::new());
+    k.poll();k.select_device(true);assert!(k.busy());assert_eq!(k.status(),"Separating vocals on NVIDIA GPU");
+    worker_progress(r#"{"backend":"cpu","fallback_reason":"Simulated CUDA out of memory","message":"Retrying on CPU"}"#,&tx,&mut String::new());
+    k.poll();assert_eq!(k.status(),"GPU processing couldn’t continue. Retrying on CPU.");assert!(k.details.contains("Simulated"));
+    tx.send(Event::ResultOrigin(ResultOrigin{backend:"cpu".into(),device:"CPU".into(),seconds:Some(18.2),cached:false})).unwrap();
+    tx.send(Event::Ready(stems.clone(),"Karaoke ready".into())).unwrap();k.poll();
+    assert_eq!(k.status(),"Karaoke ready · Processed on CPU in 18.2 s");
+    k.select_device(false);k.poll();assert!(!k.busy());assert_eq!(k.ready,Some(stems));
+    assert!(k.status().contains("Processed on CPU"));
+    k.result_origin.as_mut().unwrap().cached=true;
+    assert_eq!(k.status(),"Karaoke ready · Using saved result from CPU");
+    k.result_origin=Some(ResultOrigin{backend:"cuda".into(),device:"RTX 3070".into(),seconds:Some(18.2),cached:false});
+    assert_eq!(k.status(),"Karaoke ready · Processed on RTX 3070 in 18.2 s");
+}
+
+#[test]
+fn old_cache_manifest_without_timing_stays_compatible() {
+    let manifest:Manifest=serde_json::from_str(r#"{"key":"old","frames":1,"backend":"cpu","device":"CPU","vocals":"v","accompaniment":"a"}"#).unwrap();
+    assert!(manifest.seconds.is_none());
+    let model=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/debug/karaoke-models/955717e8.th");
+    if model.is_file(){let key=key(&model,&model,&AtomicBool::new(false)).unwrap();assert!(key.contains("-9a68cb6cd9af5489-"));}
 }
