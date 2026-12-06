@@ -1,6 +1,29 @@
 # Karaoke enhancement verification — Windows, 2026-12-06
 
-Branch: **feature/karaoke-vocal-control**, starting at 7d9881ac594c683577f1f24b2f258baa40a30c33. The only pre-existing worktree change was the two-line PowerShell 5.1 quoting fix in karaoke-setup.ps1; both corrected command forms are preserved. No merge, push, tag, package publication or release was performed. The final response gives the delivery commit; git log -1 on this branch identifies it.
+Branch: **feature/karaoke-vocal-control**, starting at 7d9881ac594c683577f1f24b2f258baa40a30c33. The only pre-existing worktree change was the two-line PowerShell 5.1 quoting fix in karaoke-setup.ps1; both corrected command forms are preserved. No merge, push, tag, package publication or release was performed. Earlier delivery commits are recorded in this branch's Git history; this English verification follow-up updates the acceptance record. On 2026-12-06 the branch was merged locally into **main** at the user's request; nothing was pushed, tagged or published.
+
+## English saved-library verification — 2026-12-06
+
+The current saved library now contains **58 tracks**, including the user's selected **Pharrell Williams - Happy.mp3**. This follow-up supersedes the earlier English-recording availability limitation. No production behavior change was needed: the existing Karaoke pipeline passed on this full English vocal recording.
+
+| Check | Result |
+| --- | --- |
+| Full recording | MP3; original decoder duration 240.744 s, separated duration 240.733 s (11.9 ms difference) |
+| Fresh local Demucs preparation | PASS; CPU, 187.86 s; isolated cache under target/library-acceptance/english-happy-cache |
+| Separate-process automatic cache lookup | PASS; --cache-only, 0.316 s; manifest SHA256 and modification time unchanged |
+| Original / Reduced Vocals / Instrumental | PASS; paused and playing transitions, seek, volume and EQ preserved |
+| Seek one second before the end and switch all modes | PASS; position preserved within 30 ms |
+| Native app screenshot | PASS; saved title renders, Instrumental selected, existing CPU cache reused |
+| Original recording and both settings files | PASS; SHA256 unchanged before/after |
+| Release rebuild | PASS; build.cmd --release --offline |
+| Regression suite | PASS; 26 passed, 0 failed, 1 existing network test ignored |
+| rebuild_check | Initial call returned PASS for build and app-screenshot (688 × 870); final call after the report edit was accepted but timed out after one minute. Tool directs no retry; final automatic check is pending. |
+
+Machine-readable evidence: [fresh preparation](target/library-acceptance/happy-first.json), [restarted cache playback](target/library-acceptance/happy-restarted.json), and [native Instrumental screenshot](target/library-acceptance/happy-instrumental.png). These private/local artifacts and generated stems stay under ignored target/ and are excluded from releases.
+
+Original MP3 SHA256: **76B53D838F8FC291606EB429827FAE09CAA85E9B873C2F7CB90CA29F89474728**. Per-user settings SHA256: **470B165949B3CB59DAA03ED0A648FCB7006611BD4549616B8B77F5C346B766FF**; app/settings.json: **33BCF96CF4D30D2B0A7DDDC7C2E61550AAFCFAC82609CE2A85BE378F1BD80987**. Release and root executable SHA256 both remain **47458C257126CB9C03661FF1E2E34C6A46BDBEBFC5B67797A32E357EF9F2A43D**.
+
+This verifies real English-recording processing, alignment, playback controls and cache reuse. Human listening quality, GPU performance and real-song lyric synchronization remain unverified: Happy has no same-name local LRC, and the app correctly shows “Lyrics missing. Choose a local .lrc file.” No lyrics were invented or downloaded. The earlier sections below are historical results; their English-availability and rebuild_check timeout notes are superseded by this follow-up.
 
 ## Saved-library follow-up — 2026-12-06
 
@@ -112,4 +135,4 @@ Earlier implementation-build app/Winamp Craft.exe SHA256 (superseded by the foll
 
 ## Remaining acceptance
 
-Perform a human listening assessment of the verified saved Arabic recordings for audible reduction, vocal bleed and lost instrumental detail; verify an authorized English vocal recording and real-song timed lyrics when available. Complete CPU/GPU downloads on a network-enabled Windows account, verify cancel/retry during a large transfer, validate a newly installed per-user runtime across debug/release and an app update, and benchmark CPU versus CUDA on the same track/model. Confirm the asynchronous rebuild_check outcome and real tray registration. Current local separation remains limited to supported non-DRM files up to 20 minutes; backing vocals/reverb may remain.
+Perform a human listening assessment of the verified saved Arabic recordings and English Happy recording for audible reduction, vocal bleed and lost instrumental detail; verify real-song timed lyrics when available. Complete CPU/GPU downloads on a network-enabled Windows account, verify cancel/retry during a large transfer, validate a newly installed per-user runtime across debug/release and an app update, and benchmark CPU versus CUDA on the same track/model. Current rebuild_check build and screenshot results pass as recorded above; confirm real tray registration. Current local separation remains limited to supported non-DRM files up to 20 minutes; backing vocals/reverb may remain.
