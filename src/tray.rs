@@ -14,7 +14,11 @@ thread_local! {
 }
 fn command(id:usize) {match id {1=>emit(Action::Restore),2=>emit(Action::PlayPause),3=>emit(Action::Previous),4=>emit(Action::Next),5=>emit(Action::Quit),6=>emit(Action::MiniPlayer),_=>{}}}
 fn emit(action:Action) { EVENTS.with(|s|if let Some((tx,ctx))=&*s.borrow(){let _=tx.send(action);ctx.request_repaint();}); }
-unsafe extern "system" fn proc(hwnd:HWND,msg:u32,wp:WPARAM,lp:LPARAM)->LRESULT { unsafe {
+unsafe extern "system" fn proc(hwnd:HWND,msg:u32,wp:WPARAM,lp:LPARAM)->LRESULT {
+    // A panic must never cross into Windows (Rust would stop the whole program).
+    std::panic::catch_unwind(||unsafe{handle(hwnd,msg,wp,lp)}).unwrap_or_else(|_|unsafe{DefWindowProcW(hwnd,msg,wp,lp)})
+}
+unsafe fn handle(hwnd:HWND,msg:u32,wp:WPARAM,lp:LPARAM)->LRESULT { unsafe {
     if msg==CALLBACK {
         match lp.0 as u32 {
             WM_LBUTTONUP=>emit(Action::Restore),
@@ -91,15 +95,27 @@ impl Tray {
 }
 impl Drop for Tray { fn drop(&mut self){unsafe{let _=PostMessageW(Some(HWND(self.hwnd as *mut _)),WM_CLOSE,WPARAM(0),LPARAM(0));}if let Some(worker)=self.worker.take(){let _=worker.join();}} }
 
+/// The app icon: a gold lightning bolt on a dark rounded tile (same drawing as build.rs).
 pub fn icon_data(size:u32)->egui::IconData {
-    let polygon=[(0.58,0.12),(0.24,0.53),(0.46,0.53),(0.32,0.88),(0.8,0.42),(0.57,0.42),(0.76,0.12)];
-    let mut rgba=Vec::new();
-    for y in 0..size {for x in 0..size {let mut col=[0u32;4];for sy in 0..4 {for sx in 0..4 {
-        let px=(x as f32+(sx as f32+0.5)/4.)/size as f32;let py=(y as f32+(sy as f32+0.5)/4.)/size as f32;
-        let mut inside=false;let mut j=polygon.len()-1;
-        for i in 0..polygon.len(){let (ax,ay)=polygon[i];let (bx,by)=polygon[j];if (ay>py)!=(by>py)&&px<(bx-ax)*(py-ay)/(by-ay)+ax{inside=!inside;}j=i;}
-        let c=if inside{[246,186,58,255]}else{[35,36,53,255]};for k in 0..4{col[k]+=c[k];}
-    }}rgba.extend(col.map(|v|(v/16)as u8));}}
+    let bolt=[(0.58,0.14),(0.27,0.53),(0.46,0.53),(0.34,0.87),(0.76,0.43),(0.56,0.43),(0.72,0.14)];
+    let (margin,radius)=(0.04f32,0.2f32);
+    let mut rgba=Vec::with_capacity((size*size*4) as usize);
+    for y in 0..size {for x in 0..size {
+        let (mut tile,mut gold)=(0u32,0u32);
+        for sy in 0..4 {for sx in 0..4 {
+            let px=(x as f32+(sx as f32+0.5)/4.)/size as f32;let py=(y as f32+(sy as f32+0.5)/4.)/size as f32;
+            let cx=px.clamp(margin+radius,1.-margin-radius);let cy=py.clamp(margin+radius,1.-margin-radius);
+            if (px-cx).powi(2)+(py-cy).powi(2)<=radius*radius&&(margin..=1.-margin).contains(&px)&&(margin..=1.-margin).contains(&py){
+                tile+=1;
+                let mut inside=false;let mut j=bolt.len()-1;
+                for i in 0..bolt.len(){let (ax,ay)=bolt[i];let (bx,by)=bolt[j];if (ay>py)!=(by>py)&&px<(bx-ax)*(py-ay)/(by-ay)+ax{inside=!inside;}j=i;}
+                if inside{gold+=1;}
+            }
+        }}
+        let mix=if tile>0{gold as f32/tile as f32}else{0.};
+        let c=|a:f32,b:f32|(a*(1.-mix)+b*mix) as u8;
+        rgba.extend([c(37.,246.),c(37.,186.),c(56.,58.),(tile*255/16) as u8]);
+    }}
     egui::IconData{rgba,width:size,height:size}
 }
 

@@ -15,13 +15,15 @@ if (Test-Path -LiteralPath $associations) {
     if (!$Isolated) { Unregister-WinampCraftFiles } elseif ($RegistryRoot) { Unregister-WinampCraftFiles $RegistryRoot }
 }
 # Remove only the installed, explicitly named files. Never recursively delete user folders.
-foreach ($name in @('Winamp Craft.exe', 'README.txt', 'THIRD_PARTY_NOTICES.txt', 'THIRD_PARTY_LICENSES.txt', 'KARAOKE.md', 'karaoke-setup.ps1', 'uninstall.ps1', 'associations.ps1', 'LICENSE.txt')) {
+foreach ($name in @('Winamp Craft.exe', 'README.txt', 'THIRD_PARTY_NOTICES.txt', 'THIRD_PARTY_LICENSES.txt', 'KARAOKE.md', 'karaoke-setup.ps1', 'uninstall.ps1', 'associations.ps1', 'LICENSE.txt', 'winamp-craft.ico', 'version.txt')) {
     $path = Join-Path $Destination $name
     if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
 }
 if (!$Isolated) {
-    $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Winamp Craft.lnk'
-    if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut }
+    foreach ($folder in @('Programs', 'Desktop')) {
+        $shortcut = Join-Path ([Environment]::GetFolderPath($folder)) 'Winamp Craft.lnk'
+        if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut }
+    }
     $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\WinampCraft'
     if (Test-Path -LiteralPath $key) { Remove-Item -LiteralPath $key }
 }

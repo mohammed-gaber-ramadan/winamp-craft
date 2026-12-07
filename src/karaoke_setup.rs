@@ -12,8 +12,11 @@ pub fn installed(gpu:bool)->Option<PathBuf> {
     let base:Option<PathBuf>=fs::read(path).ok().and_then(|bytes|serde_json::from_slice(&bytes).ok());
     base.filter(|p|files(p)).or_else(||{let base=user_root().join(if gpu{"manual-gpu"}else{"manual-cpu"});files(&base).then_some(base)})
 }
+/// Karaoke components already on this PC: (folder, made for NVIDIA GPU). A GPU set-up also
+/// runs on the processor, so either kind means nothing has to be downloaded again.
+pub fn existing()->Option<(PathBuf,bool)> { installed(false).map(|b|(b,false)).or_else(||installed(true).map(|b|(b,true))) }
 pub fn discover()->PathBuf {
-    if let Some(base)=installed(false){return base;}
+    if let Some((base,_))=existing(){return base;}
     let app=crate::app_dir();
     [app.clone(),app.join("target/debug"),PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/debug")]
         .into_iter().find(|p|files(p)).unwrap_or_else(||user_root().join("cpu"))

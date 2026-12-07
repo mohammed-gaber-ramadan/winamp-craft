@@ -8,8 +8,16 @@ New-Item -ItemType Directory -Path $testRoot -Force | Out-Null
 $settings = Join-Path $testRoot 'settings.json'
 $sentinel = '{"volume":0.42,"tracks":[{"title":"Preserved user playlist"}]}'
 Set-Content -LiteralPath $settings -Value $sentinel -NoNewline
+# The setup wizard and the scripts it runs must parse in Windows PowerShell.
+foreach ($script in @('setup-wizard.ps1', 'install.ps1', 'uninstall.ps1', 'associations.ps1')) {
+    $errors = $null
+    [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $payload $script), [ref]$null, [ref]$errors)
+    if ($errors) { throw "$script has errors: $($errors[0].Message)" }
+}
+foreach ($name in @('version.txt', 'winamp-craft.ico', 'setup-wizard.ps1')) { if (!(Test-Path -LiteralPath (Join-Path $payload $name))) { throw "Installer is missing $name" } }
 & (Join-Path $payload 'install.ps1') -Destination $testRoot -Isolated
 if (!(Test-Path -LiteralPath (Join-Path $testRoot 'Winamp Craft.exe'))) { throw 'Installation failed' }
+if ((Get-Content -LiteralPath (Join-Path $testRoot 'version.txt') -Raw).Trim() -ne (Get-Content -LiteralPath (Join-Path $payload 'version.txt') -Raw).Trim()) { throw 'Installed version file is wrong' }
 if (!(Test-Path -LiteralPath (Join-Path $testRoot 'associations.ps1'))) { throw 'Installation is missing the Open with registration' }
 if ((Get-Content -LiteralPath (Join-Path $testRoot 'LICENSE.txt') -Raw) -ne (Get-Content -LiteralPath (Join-Path $root 'LICENSE') -Raw)) { throw 'Installed license does not match the project license' }
 & (Join-Path $payload 'install.ps1') -Destination $testRoot -Isolated

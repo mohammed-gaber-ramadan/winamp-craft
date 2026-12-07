@@ -84,7 +84,7 @@ struct Player {
     library_open:bool,library_tab:usize,library_query:String,library_selected:Option<PathBuf>,pending_metadata:Vec<PathBuf>,rescan_requested:bool,scan:Option<std::sync::mpsc::Receiver<library::Scan>>,artwork:Option<(PathBuf,egui::TextureHandle)>,
     themes_open:bool,tray:Option<tray::Tray>,quitting:bool,hidden:bool,verification:Option<(u8,Instant,f32)>,
     sleep:sleep::SleepTimer,sleep_open:bool,sleep_factor:f32,lyrics_open:bool,tag_editor:Option<features::TagEditor>,restore:Option<features::Restore>,
-    taskbar:Option<taskbar::Taskbar>,taskbar_attempted:bool,integration:Option<integration_check::Check>,opened_at:Option<Instant>,last_mini:Option<bool>,
+    taskbar:Option<taskbar::Taskbar>,taskbar_attempted:bool,private_run:bool,integration:Option<integration_check::Check>,opened_at:Option<Instant>,last_mini:Option<bool>,
 }
 impl Player {
     fn new(cc:&eframe::CreationContext<'_>,screenshot:Option<PathBuf>,open:Vec<PathBuf>)->Self {
@@ -95,7 +95,7 @@ impl Player {
         visuals.selection.bg_fill=Color32::from_rgb(29,66,113);cc.egui_ctx.set_visuals(visuals);
         let verifying=std::env::args().any(|a|a=="--feature-smoke-test");
         let checking=screenshot.is_none()&&std::env::args().any(|a|a=="--windows-integration-check");
-        let (mut settings,storage_error)=if screenshot.is_none()&&!verifying&&!checking{load_settings()}else{(Settings::default(),None)};
+        let (mut settings,storage_error)=if screenshot.is_none()&&!verifying&&!checking{let loaded=load_settings();if loaded.1.is_none(){features::keep_settings_copy();}loaded}else{(Settings::default(),None)};
         for t in &settings.tracks{if let Some(path)=&t.path{if !path.to_string_lossy().contains("://")&&!settings.library.iter().any(|e|&e.path==path){settings.library.push(library::Entry{path:path.clone(),title:t.title.clone(),duration:t.duration,missing:!path.exists(),..Default::default()});}}}
         settings.theme=settings.theme.min(themes::THEMES.len()-1);
         settings.scale=settings.scale.clamp(1.,3.);
@@ -141,7 +141,7 @@ impl Player {
         let sleep=sleep::SleepTimer{mode:sleep::Mode::Off,fade:settings.sleep_fade,fade_secs:settings.sleep_fade_secs.clamp(1.,120.),minutes:settings.sleep_minutes.clamp(1.,600.)};
         let shot=screenshot.is_some();let flag=|name:&str|shot&&preview_args.iter().any(|a|a==name);
         let (lyrics_open,sleep_open)=(flag("--show-lyrics"),flag("--show-sleep"));
-        let mut player=Self{sleep,sleep_open,sleep_factor:1.,lyrics_open,tag_editor:None,restore:None,taskbar:None,taskbar_attempted:false,integration:checking.then(integration_check::Check::new),opened_at:None,last_mini:None,karaoke,karaoke_was_open:false,karaoke_ui_check:if screenshot.is_some()&&preview_args.iter().any(|a|a=="--karaoke-ui-check"){Some((0,Instant::now(),0.))}else if screenshot.is_some()&&preview_args.iter().any(|a|a=="--prepare-preview"){Some((10,Instant::now(),0.))}else{None},setup:karaoke_setup::Setup::default(),lyrics:lyrics::Lyrics::default(),karaoke_open:std::env::args().any(|a|a=="--show-karaoke"),storage_error,audio,settings,current,selected:current.or(Some(0)),loaded:restore.is_some(),scroll:0,menu:false,presets:std::env::args().any(|a|a=="--show-presets"),help:false,jump:std::env::args().any(|a|a=="--show-search"),query:String::new(),shade:false,on_top:false,remaining:false,visualizer:0,notice:"L: OPEN MUSIC  |  X: PLAY DEMO".into(),notice_at:Instant::now(),screenshot,frames:0,screenshot_requested:false,last_height:0.,last_scale:0.,last_spectrum:[0.;19],rng:1796392109,error_seen:String::new(),theme_editor:std::env::args().any(|a|a=="--show-theme-editor"),theme_preview:false,theme_draft:themes::Palette::from_theme(themes::THEMES[0]),visualizer_open:std::env::args().any(|a|a=="--show-visualizer"),radio_open:std::env::args().any(|a|a=="--show-radio"),station_name:String::new(),station_url:String::new(),listening_open:std::env::args().any(|a|a=="--show-listening"),preset_name:String::new(),preset_selected:String::new(),media:None,media_attempted:false,queue_open:std::env::args().any(|a|a=="--show-queue"),playlist_name:String::new(),drag_track:None,history_recorded:false,library_open:std::env::args().any(|a|a=="--show-library"),library_tab:0,library_query:String::new(),library_selected:None,pending_metadata, rescan_requested:false,scan:None,artwork:None,themes_open:std::env::args().any(|a|a=="--show-themes"),tray,quitting:false,hidden:false,verification:if verifying{Some((0,Instant::now(),0.))}else{None}};
+        let mut player=Self{private_run:screenshot.is_some()||verifying||checking,sleep,sleep_open,sleep_factor:1.,lyrics_open,tag_editor:None,restore:None,taskbar:None,taskbar_attempted:false,integration:checking.then(integration_check::Check::new),opened_at:None,last_mini:None,karaoke,karaoke_was_open:false,karaoke_ui_check:if screenshot.is_some()&&preview_args.iter().any(|a|a=="--karaoke-ui-check"){Some((0,Instant::now(),0.))}else if screenshot.is_some()&&preview_args.iter().any(|a|a=="--prepare-preview"){Some((10,Instant::now(),0.))}else{None},setup:karaoke_setup::Setup::default(),lyrics:lyrics::Lyrics::default(),karaoke_open:std::env::args().any(|a|a=="--show-karaoke"),storage_error,audio,settings,current,selected:current.or(Some(0)),loaded:restore.is_some(),scroll:0,menu:false,presets:std::env::args().any(|a|a=="--show-presets"),help:false,jump:std::env::args().any(|a|a=="--show-search"),query:String::new(),shade:false,on_top:false,remaining:false,visualizer:0,notice:"L: OPEN MUSIC  |  X: PLAY DEMO".into(),notice_at:Instant::now(),screenshot,frames:0,screenshot_requested:false,last_height:0.,last_scale:0.,last_spectrum:[0.;19],rng:1796392109,error_seen:String::new(),theme_editor:std::env::args().any(|a|a=="--show-theme-editor"),theme_preview:false,theme_draft:themes::Palette::from_theme(themes::THEMES[0]),visualizer_open:std::env::args().any(|a|a=="--show-visualizer"),radio_open:std::env::args().any(|a|a=="--show-radio"),station_name:String::new(),station_url:String::new(),listening_open:std::env::args().any(|a|a=="--show-listening"),preset_name:String::new(),preset_selected:String::new(),media:None,media_attempted:false,queue_open:std::env::args().any(|a|a=="--show-queue"),playlist_name:String::new(),drag_track:None,history_recorded:false,library_open:std::env::args().any(|a|a=="--show-library"),library_tab:0,library_query:String::new(),library_selected:None,pending_metadata, rescan_requested:false,scan:None,artwork:None,themes_open:std::env::args().any(|a|a=="--show-themes"),tray,quitting:false,hidden:false,verification:if verifying{Some((0,Instant::now(),0.))}else{None}};
         if flag("--show-menu"){player.menu=true;}
         if flag("--show-tags"){if let Some(path)=preview_args.iter().position(|a|a=="--show-tags").and_then(|i|preview_args.get(i+1)).map(PathBuf::from){player.open_tag_editor(path);}}
         if !open.is_empty(){player.opened_at=Some(Instant::now());player.import_files(open,true);}
@@ -395,22 +395,37 @@ impl Player {
             });
             self.lyrics.scrolled=current;
             ui.separator();
-            ui.collapsing(t("Karaoke setup"),|ui|{
+            // Karaoke components: always visible, so it is clear whether anything must be downloaded.
+            ui.group(|ui|{i18n::body(ui,|ui|{
+                ui.strong(t("Karaoke components"));
                 if self.setup.busy(){
-                    ui.label(t("Checking or setting up the processing device…"));ui.spinner();
+                    i18n::row(ui,|ui|{ui.spinner();ui.label(i18n::message(&self.setup.message));});
                     if let Some(progress)=self.setup.progress{ui.add(egui::ProgressBar::new(progress).show_percentage());}
                     if ui.button(t("Cancel setup")).clicked(){self.setup.cancel();}
+                }else if self.setup.verified{
+                    ui.label(t("Installed on this PC. No download needed."));
+                    if ui.small_button(t("Check again")).clicked(){self.setup.verify(&self.karaoke.config);}
                 }else{
-                    if self.setup.verified {ui.label(t("Karaoke runtime ready"));}
-                    else {ui.label(t("CPU setup: approximately 400–700 MB download; allow 2 GB free."));}
+                    ui.label(t("Karaoke is optional. Separating voices from music needs a one-time download."));
+                    let found=karaoke_setup::existing().filter(|(base,_)|!self.karaoke.config.python.starts_with(base));
+                    if let Some((base,gpu))=found{
+                        ui.label(t(if gpu{"Karaoke components for NVIDIA graphics are already on this PC."}else{"Karaoke components are already on this PC."}));
+                        if ui.button(t("Use the components on this PC (no download)")).clicked(){
+                            self.karaoke.config.python=base.join("karaoke-runtime/Scripts/python.exe");
+                            self.karaoke.config.model=base.join("karaoke-models/955717e8.th");
+                            self.settings.karaoke_python=Some(self.karaoke.config.python.clone());self.settings.karaoke_model=Some(self.karaoke.config.model.clone());
+                            self.setup.verify(&self.karaoke.config);
+                        }
+                    }
                     ui.add_enabled_ui(!self.karaoke.busy(),|ui|{
-                        if !self.setup.verified && ui.button(t("Set up CPU / Retry setup")).clicked(){self.setup.install(&self.karaoke.config,false);}
-                        if ui.button(t("Check existing installation")).clicked(){self.setup.verify(&self.karaoke.config);}
-                        ui.small(t("GPU setup: approximately 3 GB download; allow 6 GB free. CPU stays available."));
-                        if ui.add_enabled(self.setup.device.is_some(),egui::Button::new(t("Set up NVIDIA GPU"))).clicked(){self.setup.install(&self.karaoke.config,true);}
+                        if ui.button(t("Download for the processor (CPU) · about 0.5–0.7 GB")).clicked(){self.setup.install(&self.karaoke.config,false);}
+                        let gpu_label=match &self.setup.device{Some(d)=>tf("Download for NVIDIA graphics (GPU) · about 3 GB · {}",&[d]),None=>t("Download for NVIDIA graphics (GPU) · no NVIDIA card found")};
+                        if ui.add_enabled(self.setup.device.is_some(),egui::Button::new(gpu_label)).clicked(){self.setup.install(&self.karaoke.config,true);}
+                        if ui.small_button(t("Check existing installation")).clicked(){self.setup.verify(&self.karaoke.config);}
                     });
+                    ui.small(i18n::message(&self.setup.message));
                 }
-            });
+            });});
             if !self.karaoke.details.is_empty(){ui.collapsing(t("Details"),|ui|{ui.label(&self.karaoke.details);});}
             ui.collapsing(t("Advanced setup"),|ui|{
                 ui.label(i18n::message(&self.setup.message));
@@ -781,7 +796,7 @@ impl Player {
     }
     fn save_settings(&mut self) {
         self.sync_sleep_preferences();
-        if self.screenshot.is_some()||self.verification.is_some()||self.integration.is_some()||self.storage_error.is_some(){return;}
+        if self.private_run||self.screenshot.is_some()||self.verification.is_some()||self.integration.is_some()||self.storage_error.is_some(){return;}
         let result=(||->Result<(),String>{
             let mut value=serde_json::to_value(&self.settings).map_err(|e|e.to_string())?;
             value["schema_version"]=serde_json::json!(2);value["current_track"]=serde_json::json!(self.current);value["position"]=serde_json::json!(if self.current.is_some(){self.audio.state().position}else{0.});

@@ -15,8 +15,10 @@ foreach ($folder in @($payload,$portable)) {
     Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $folder 'LICENSE.txt') -Force
 }
 Set-Content -LiteralPath (Join-Path $portable 'portable.txt') -Value 'Keep settings beside this executable.'
-foreach ($name in @('install.ps1','uninstall.ps1','associations.ps1')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $payload -Force }
+foreach ($name in @('install.ps1','uninstall.ps1','associations.ps1','setup-wizard.ps1')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $payload -Force }
+Copy-Item -LiteralPath (Join-Path $root 'assets/winamp-craft.ico') -Destination $payload -Force
 $version = (Select-String -Path (Join-Path $root 'Cargo.toml') -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
+Set-Content -LiteralPath (Join-Path $payload 'version.txt') -Value $version -NoNewline -Encoding ASCII
 $licenseFile = Join-Path $dist 'THIRD_PARTY_LICENSES.txt'
 $cache = if (Test-Path -LiteralPath (Join-Path $root '.cargo-home')) { Join-Path $root '.cargo-home' } elseif ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
 $packages = Get-ChildItem -LiteralPath (Join-Path $cache 'registry/src') -Directory | ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Directory }
@@ -43,12 +45,12 @@ InsideCompressed=0
 CAB_FixedSize=0
 CAB_ResvCodeSigning=0
 RebootMode=N
-InstallPrompt=Install Winamp Craft for your Windows account?
+InstallPrompt=
 DisplayLicense=
 FinishMessage=
 TargetName=..\Winamp-Craft-$version-Setup.exe
 FriendlyName=Winamp Craft
-AppLaunched=powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File install.ps1
+AppLaunched=powershell.exe -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File setup-wizard.ps1
 PostInstallCmd=<None>
 AdminQuietInstCmd=
 UserQuietInstCmd=
@@ -64,6 +66,9 @@ FILE6="KARAOKE.md"
 FILE7="karaoke-setup.ps1"
 FILE8="associations.ps1"
 FILE9="LICENSE.txt"
+FILE10="setup-wizard.ps1"
+FILE11="winamp-craft.ico"
+FILE12="version.txt"
 [SourceFiles]
 SourceFiles0=.\
 [SourceFiles0]
@@ -77,6 +82,9 @@ SourceFiles0=.\
 %FILE7%=
 %FILE8%=
 %FILE9%=
+%FILE10%=
+%FILE11%=
+%FILE12%=
 "@
 $sedPath = Join-Path $payload 'setup.sed'
 Set-Content -LiteralPath $sedPath -Value $sed -Encoding ASCII

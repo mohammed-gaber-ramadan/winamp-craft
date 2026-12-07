@@ -1,3 +1,15 @@
+# Winamp Craft v0.4.1
+
+A fix release for 0.4.0.
+
+- **Step-by-step installer.** Setup is now a normal Windows wizard: Welcome, Options, Karaoke, Installing and Finished, with Back, Next and Cancel. If Winamp Craft is already installed, it offers to update it and saves a copy of your settings first. It closes a running player for you.
+- **Installer options.** Start menu entry, desktop shortcut, and "Open with Winamp Craft" for music files. You can also start the player when setup finishes.
+- **Karaoke choice in setup.** Choose not now, the processor (CPU, about 0.5–0.7 GB) or NVIDIA graphics (GPU, about 3 GB, only offered when a card is found). Karaoke parts already on the PC are found and kept, so nothing is downloaded twice. Download progress is shown and can be cancelled.
+- **Karaoke in the player.** The Karaoke window now shows a clear "Karaoke components" box. It says whether the parts are installed, lets you use ones already on the PC, or offers the CPU or GPU download. A graphics-card set-up is now also used for processor mode instead of asking to download again.
+- **Program icon.** The gold lightning icon is built into the program, so Start, the taskbar, File Explorer and Apps & features show it.
+- **Crash fixed.** The player could stop with "Winamp Craft.exe has stopped working" when the taskbar preview refreshed during startup. Windows callbacks can no longer stop the program.
+- **Settings protection.** Test runs never save settings. The player keeps the last 10 copies of your settings, and *Restore earlier settings…* in the menu brings one back.
+
 # Winamp Craft v0.4.0
 
 Winamp Craft 0.4 fits in better with Windows. It adds a mini player, a sleep timer, offline lyrics, an Arabic interface, a tag editor and one-file backups.

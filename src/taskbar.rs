@@ -12,7 +12,8 @@ pub enum Action { Previous, PlayPause, Next }
 /// The player's own top-level window (by process, so a folder or another program named
 /// "Winamp Craft" is never picked by mistake).
 pub fn main_window() -> Option<HWND> {
-    unsafe extern "system" fn each(hwnd: HWND, found: LPARAM) -> BOOL { unsafe {
+    unsafe extern "system" fn each(hwnd: HWND, found: LPARAM) -> BOOL { std::panic::catch_unwind(|| unsafe { check(hwnd, found) }).unwrap_or(FALSE) }
+    unsafe fn check(hwnd: HWND, found: LPARAM) -> BOOL { unsafe {
         let mut pid = 0;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
         if pid == std::process::id() {
@@ -72,16 +73,27 @@ fn button(id: u32, icon: HICON, tip: &str) -> THUMBBUTTON {
     for (i, u) in tip.encode_utf16().take(259).enumerate() { b.szTip[i] = u; }
     b
 }
-fn buttons(inner: &Inner) -> [THUMBBUTTON; 3] {
-    [button(IDS[0], inner.icons[0], &crate::i18n::plain("Previous track")),
-     if inner.info.playing { button(IDS[1], inner.icons[2], &crate::i18n::plain("Pause")) } else { button(IDS[1], inner.icons[1], &crate::i18n::plain("Play")) },
-     button(IDS[2], inner.icons[3], &crate::i18n::plain("Next track"))]
+fn buttons(info: &Info, icons: &[HICON; 4]) -> [THUMBBUTTON; 3] {
+    [button(IDS[0], icons[0], &crate::i18n::plain("Previous track")),
+     if info.playing { button(IDS[1], icons[2], &crate::i18n::plain("Pause")) } else { button(IDS[1], icons[1], &crate::i18n::plain("Play")) },
+     button(IDS[2], icons[3], &crate::i18n::plain("Next track"))]
 }
-fn add_buttons(inner: &mut Inner) {
+/// Use the shared state briefly. Never call Windows while holding it: taskbar and DWM calls can
+/// send messages straight back into `subclass`, which would find it still borrowed.
+fn with<R>(f: impl FnOnce(&mut Inner) -> R) -> Option<R> {
+    INNER.with(|slot| slot.try_borrow_mut().ok().and_then(|mut slot| slot.as_mut().map(f)))
+}
+/// Everything needed to talk to the taskbar, copied out of the shared state.
+struct Call { list: ITaskbarList3, hwnd: HWND, buttons: [THUMBBUTTON; 3], tip: Vec<u16>, added: bool }
+fn call(inner: &Inner) -> Call {
+    Call { list: inner.list.clone(), hwnd: inner.hwnd, buttons: buttons(&inner.info, &inner.icons), tip: tooltip(&inner.info).encode_utf16().chain(Some(0)).collect(), added: inner.added }
+}
+/// Add (or refresh) the preview buttons and tooltip; returns whether the buttons are in place.
+fn push(c: &Call, add: bool) -> bool {
     unsafe {
-        inner.added = inner.list.ThumbBarAddButtons(inner.hwnd, &buttons(inner)).is_ok();
-        let tip: Vec<u16> = tooltip(&inner.info).encode_utf16().chain(Some(0)).collect();
-        let _ = inner.list.SetThumbnailTooltip(inner.hwnd, PCWSTR(tip.as_ptr()));
+        let ok = if add { c.list.ThumbBarAddButtons(c.hwnd, &c.buttons).is_ok() } else { c.list.ThumbBarUpdateButtons(c.hwnd, &c.buttons).is_ok() };
+        let _ = c.list.SetThumbnailTooltip(c.hwnd, PCWSTR(c.tip.as_ptr()));
+        ok
     }
 }
 fn tooltip(info: &Info) -> String {
@@ -141,33 +153,42 @@ fn card(width: i32, height: i32, info: &Info, art: Option<&(u32, u32, Vec<u8>)>)
     Some(bitmap)
 }}
 
-unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> LRESULT { unsafe {
+unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> LRESULT {
+    // A panic must never cross into Windows (Rust would stop the whole program).
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(hwnd, msg, wp, lp))) {
+        Ok(Some(result)) => result,
+        _ => unsafe { DefSubclassProc(hwnd, msg, wp, lp) },
+    }
+}
+fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     const WM_DWMSENDICONICTHUMBNAIL: u32 = 0x0323;
     const WM_DWMSENDICONICLIVEPREVIEWBITMAP: u32 = 0x0326;
-    let handled = INNER.with(|inner| {
-        let mut inner = inner.borrow_mut();
-        let Some(inner) = inner.as_mut() else { return false };
-        if msg == WM_COMMAND && (wp.0 >> 16) as u32 == THBN_CLICKED {
-            let action = match (wp.0 & 0xffff) as u32 { 101 => Some(Action::Previous), 102 => Some(Action::PlayPause), 103 => Some(Action::Next), _ => None };
-            if let Some(action) = action { let _ = inner.tx.send(action); inner.ctx.request_repaint(); return true; }
+    if msg == WM_COMMAND && (wp.0 >> 16) as u32 == THBN_CLICKED {
+        let action = match (wp.0 & 0xffff) as u32 { 101 => Action::Previous, 102 => Action::PlayPause, 103 => Action::Next, _ => return None };
+        with(|i| { let _ = i.tx.send(action); i.ctx.request_repaint(); });
+        return Some(LRESULT(0));
+    }
+    if msg == WM_DWMSENDICONICTHUMBNAIL || msg == WM_DWMSENDICONICLIVEPREVIEWBITMAP {
+        let (info, art) = with(|i| (i.info.clone(), i.art.clone()))?;
+        unsafe {
+            if msg == WM_DWMSENDICONICTHUMBNAIL {
+                let (mw, mh) = (((lp.0 >> 16) & 0xffff) as i32, (lp.0 & 0xffff) as i32);
+                if let Some(bitmap) = card(mw, mh.min(mw * 9 / 20).max(16), &info, art.as_ref()) { let _ = DwmSetIconicThumbnail(hwnd, bitmap, 0); let _ = DeleteObject(bitmap.into()); }
+            } else {
+                let mut rect = RECT::default();
+                let _ = GetClientRect(hwnd, &mut rect);
+                let w = rect.right - rect.left;
+                if let Some(bitmap) = card(w, (rect.bottom - rect.top).min(w * 9 / 20), &info, art.as_ref()) { let _ = DwmSetIconicLivePreviewBitmap(hwnd, bitmap, None, 0); let _ = DeleteObject(bitmap.into()); }
+            }
         }
-        if msg != 0 && msg == inner.created_msg { add_buttons(inner); }
-        if msg == WM_DWMSENDICONICTHUMBNAIL {
-            let (mw, mh) = (((lp.0 >> 16) & 0xffff) as i32, (lp.0 & 0xffff) as i32);
-            let ch = mh.min(mw * 9 / 20).max(16);
-            if let Some(bitmap) = card(mw, ch, &inner.info, inner.art.as_ref()) { let _ = DwmSetIconicThumbnail(hwnd, bitmap, 0); let _ = DeleteObject(bitmap.into()); }
-            return true;
-        }
-        if msg == WM_DWMSENDICONICLIVEPREVIEWBITMAP {
-            let mut rect = RECT::default();
-            let _ = GetClientRect(hwnd, &mut rect);
-            if let Some(bitmap) = card(rect.right - rect.left, (rect.bottom - rect.top).min((rect.right - rect.left) * 9 / 20), &inner.info, inner.art.as_ref()) { let _ = DwmSetIconicLivePreviewBitmap(hwnd, bitmap, None, 0); let _ = DeleteObject(bitmap.into()); }
-            return true;
-        }
-        false
-    });
-    if handled { LRESULT(0) } else { DefSubclassProc(hwnd, msg, wp, lp) }
-}}
+        return Some(LRESULT(0));
+    }
+    if msg != 0 && with(|i| i.created_msg) == Some(msg) {
+        // The taskbar button was (re)created, for example after the player came back from the tray.
+        if let Some(c) = with(|i| call(i)) { let ok = push(&c, true); with(|i| i.added = ok); }
+    }
+    None
+}
 
 impl Taskbar {
     /// Attach to the player's window. Call on the UI thread once the window exists.
@@ -185,7 +206,7 @@ impl Taskbar {
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_FORCE_ICONIC_REPRESENTATION, &on as *const _ as _, size_of::<BOOL>() as u32);
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_HAS_ICONIC_BITMAP, &on as *const _ as _, size_of::<BOOL>() as u32);
             let mut inner = Inner { hwnd, list, icons, added: false, info: Info::default(), art: None, created_msg, tx, ctx };
-            add_buttons(&mut inner);
+            inner.added = push(&call(&inner), true);
             INNER.with(|slot| *slot.borrow_mut() = Some(inner));
             if !SetWindowSubclass(hwnd, Some(subclass), 0x5743, 0).as_bool() { return Err("could not watch taskbar clicks".into()); }
             Ok(Self { events })
@@ -194,21 +215,13 @@ impl Taskbar {
     /// Whether the preview buttons were accepted by the taskbar.
     pub fn buttons_ready(&self) -> bool { INNER.with(|i| i.borrow().as_ref().is_some_and(|i| i.added)) }
     pub fn update(&mut self, info: Info) {
-        INNER.with(|slot| {
-            let mut slot = slot.borrow_mut();
-            let Some(inner) = slot.as_mut() else { return };
-            if inner.info == info { return; }
-            if inner.info.art != info.art {
-                inner.art = info.art.as_ref().and_then(|p| image::open(p).ok()).map(|img| { let img = img.thumbnail(256, 256).to_rgba8(); (img.width(), img.height(), img.into_raw()) });
-            }
-            inner.info = info;
-            unsafe {
-                if inner.added { let _ = inner.list.ThumbBarUpdateButtons(inner.hwnd, &buttons(inner)); } else { add_buttons(inner); }
-                let tip: Vec<u16> = tooltip(&inner.info).encode_utf16().chain(Some(0)).collect();
-                let _ = inner.list.SetThumbnailTooltip(inner.hwnd, PCWSTR(tip.as_ptr()));
-                let _ = DwmInvalidateIconicBitmaps(inner.hwnd);
-            }
-        });
+        let Some((same, new_art)) = with(|i| (i.info == info, i.info.art != info.art)) else { return };
+        if same { return; }
+        let art = if new_art { Some(info.art.as_ref().and_then(|p| image::open(p).ok()).map(|img| { let img = img.thumbnail(256, 256).to_rgba8(); (img.width(), img.height(), img.into_raw()) })) } else { None };
+        let Some(c) = with(|i| { if let Some(art) = art { i.art = art; } i.info = info; call(i) }) else { return };
+        let ok = push(&c, !c.added);
+        if !c.added { with(|i| i.added = ok); }
+        unsafe { let _ = DwmInvalidateIconicBitmaps(c.hwnd); }
     }
     /// The preview card as RGBA pixels, for checks without a taskbar.
     #[cfg_attr(not(test), allow(dead_code))]
