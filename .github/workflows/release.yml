@@ -20,7 +20,7 @@ jobs:
       - shell: pwsh
         run: |
           ./packaging/package.ps1
-          ./packaging/check.ps1
+          ./packaging/check.ps1 -WithRegistry
       - uses: actions/upload-artifact@v4
         with:
           name: release-candidate

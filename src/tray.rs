@@ -1,16 +1,18 @@
 use eframe::egui;
-use std::{cell::RefCell,sync::mpsc,thread};
-use windows::{core::w,Win32::{Foundation::*,UI::{Shell::*,WindowsAndMessaging::*},System::LibraryLoader::GetModuleHandleW}};
+use std::{cell::RefCell,path::PathBuf,sync::mpsc,thread};
+use windows::{core::{w,PCWSTR},Win32::{Foundation::*,UI::{Shell::*,WindowsAndMessaging::*},System::{LibraryLoader::GetModuleHandleW,DataExchange::COPYDATASTRUCT}}};
 
 pub const CALLBACK:u32=WM_APP+17;
-#[derive(Clone,Copy,Debug,PartialEq)]
-pub enum Action { Restore, PlayPause, Previous, Next, Quit }
+#[derive(Clone,Debug,PartialEq)]
+pub enum Action { Restore, PlayPause, Previous, Next, Quit, MiniPlayer, Open(Vec<PathBuf>) }
+/// Marks WM_COPYDATA messages that carry files to open ("WCOP").
+const OPEN_FILES:usize=0x57434F50;
 thread_local! {
     static EVENTS:RefCell<Option<(mpsc::Sender<Action>,egui::Context)>>=const { RefCell::new(None) };
     static ICON:RefCell<NOTIFYICONDATAW>=RefCell::new(NOTIFYICONDATAW::default());
     static TASKBAR:RefCell<u32>=const { RefCell::new(0) };
 }
-fn command(id:usize) {match id {1=>emit(Action::Restore),2=>emit(Action::PlayPause),3=>emit(Action::Previous),4=>emit(Action::Next),5=>emit(Action::Quit),_=>{}}}
+fn command(id:usize) {match id {1=>emit(Action::Restore),2=>emit(Action::PlayPause),3=>emit(Action::Previous),4=>emit(Action::Next),5=>emit(Action::Quit),6=>emit(Action::MiniPlayer),_=>{}}}
 fn emit(action:Action) { EVENTS.with(|s|if let Some((tx,ctx))=&*s.borrow(){let _=tx.send(action);ctx.request_repaint();}); }
 unsafe extern "system" fn proc(hwnd:HWND,msg:u32,wp:WPARAM,lp:LPARAM)->LRESULT { unsafe {
     if msg==CALLBACK {
@@ -18,9 +20,10 @@ unsafe extern "system" fn proc(hwnd:HWND,msg:u32,wp:WPARAM,lp:LPARAM)->LRESULT {
             WM_LBUTTONUP=>emit(Action::Restore),
             WM_RBUTTONUP|WM_CONTEXTMENU=>{
                 if let Ok(menu)=CreatePopupMenu(){
-                    for (id,label) in [(1,w!("Show Winamp Craft")),(2,w!("Play / Pause")),(3,w!("Previous track")),(4,w!("Next track"))] { let _=AppendMenuW(menu,MF_STRING,id,label); }
+                    let item=|menu,id:usize,label:&str|{let text:Vec<u16>=crate::i18n::plain(label).encode_utf16().chain(Some(0)).collect();let _=AppendMenuW(menu,MF_STRING,id,PCWSTR(text.as_ptr()));};
+                    for (id,label) in [(1,"Show Winamp Craft"),(6,"Mini player"),(2,"Play / Pause"),(3,"Previous track"),(4,"Next track")] { item(menu,id,label); }
                     let _=AppendMenuW(menu,MF_SEPARATOR,0,None);
-                    let _=AppendMenuW(menu,MF_STRING,5,w!("Exit Winamp Craft"));
+                    item(menu,5,"Exit Winamp Craft");
                     let mut point=POINT::default();let _=GetCursorPos(&mut point);let _=SetForegroundWindow(hwnd);
                     let _=TrackPopupMenu(menu,TPM_RIGHTBUTTON,point.x,point.y,None,hwnd,None);
                     let _=PostMessageW(Some(hwnd),WM_NULL,WPARAM(0),LPARAM(0));let _=DestroyMenu(menu);
@@ -33,12 +36,22 @@ unsafe extern "system" fn proc(hwnd:HWND,msg:u32,wp:WPARAM,lp:LPARAM)->LRESULT {
     // Windows does not schedule paint events for hidden windows. A low-rate
     // native tick lets the player advance its playlist and consume tray actions.
     if msg==WM_TIMER {
-        if let Ok(player)=FindWindowW(None,w!("Winamp Craft")) {
+        if let Some(player)=crate::taskbar::main_window() {
             if !IsWindowVisible(player).as_bool() || IsIconic(player).as_bool(){let _=PostMessageW(Some(player),WM_PAINT,WPARAM(0),LPARAM(0));}
         }
         return LRESULT(0);
     }
     if msg==WM_COMMAND {command(wp.0 & 0xffff);return LRESULT(0);}
+    if msg==WM_COPYDATA {
+        let data=&*(lp.0 as *const COPYDATASTRUCT);
+        if data.dwData==OPEN_FILES && !data.lpData.is_null() && data.cbData<=1<<20 {
+            let units=std::slice::from_raw_parts(data.lpData as *const u16,data.cbData as usize/2);
+            let paths:Vec<PathBuf>=String::from_utf16_lossy(units).split('\n').filter(|p|!p.is_empty()).map(PathBuf::from).collect();
+            if !paths.is_empty(){emit(Action::Open(paths));}
+            return LRESULT(1);
+        }
+        return LRESULT(0);
+    }
     if msg==WM_CLOSE {let _=DestroyWindow(hwnd);return LRESULT(0);}
     if msg==WM_DESTROY {ICON.with(|data|{let _=Shell_NotifyIconW(NIM_DELETE,&*data.borrow());});PostQuitMessage(0);return LRESULT(0);}
     DefWindowProcW(hwnd,msg,wp,lp)
@@ -46,7 +59,7 @@ unsafe extern "system" fn proc(hwnd:HWND,msg:u32,wp:WPARAM,lp:LPARAM)->LRESULT {
 
 pub struct Tray { pub registered:bool,hwnd:usize, pub events:mpsc::Receiver<Action>, worker:Option<thread::JoinHandle<()>> }
 impl Tray {
-    pub fn post(&self,action:Action) {unsafe{let _=PostMessageW(Some(HWND(self.hwnd as *mut _)),WM_COMMAND,WPARAM(match action{Action::Restore=>1,Action::PlayPause=>2,Action::Previous=>3,Action::Next=>4,Action::Quit=>5}),LPARAM(0));}}
+    pub fn post(&self,action:Action) {unsafe{let id=match action{Action::Restore=>1,Action::PlayPause=>2,Action::Previous=>3,Action::Next=>4,Action::Quit=>5,Action::MiniPlayer=>6,Action::Open(_)=>return};let _=PostMessageW(Some(HWND(self.hwnd as *mut _)),WM_COMMAND,WPARAM(id),LPARAM(0));}}
     pub fn new(ctx:egui::Context,allow_unregistered_for_test:bool)->Result<Self,String> {
         let (tx,events)=mpsc::channel();let (ready_tx,ready_rx)=mpsc::sync_channel(1);
         let worker=thread::spawn(move||unsafe {
@@ -96,6 +109,15 @@ pub fn restore_existing()->bool { unsafe {
     }else{false}
 } }
 
+/// Hand files to the Winamp Craft that is already running ("Open with" from File Explorer).
+pub fn send_open(paths:&[PathBuf])->bool { unsafe {
+    let Ok(hwnd)=FindWindowW(w!("WinampCraftTray"),w!("Winamp Craft notification icon")) else {return false};
+    let text:Vec<u16>=paths.iter().map(|p|p.to_string_lossy().into_owned()).collect::<Vec<_>>().join("\n").encode_utf16().collect();
+    let data=COPYDATASTRUCT{dwData:OPEN_FILES,cbData:(text.len()*2) as u32,lpData:text.as_ptr() as *mut _};
+    let mut result=0usize;
+    SendMessageTimeoutW(hwnd,WM_COPYDATA,WPARAM(0),LPARAM(&data as *const _ as isize),SMTO_ABORTIFHUNG,5000,Some(&mut result)).0!=0 && result==1
+} }
+
 // Native state queried by the application's opt-in lifecycle verification.
-pub fn player_visible()->bool {unsafe{FindWindowW(None,w!("Winamp Craft")).is_ok_and(|hwnd|IsWindowVisible(hwnd).as_bool())}}
+pub fn player_visible()->bool {unsafe{crate::taskbar::main_window().is_some_and(|hwnd|IsWindowVisible(hwnd).as_bool())}}
 

@@ -1,3 +1,4 @@
+param([switch]$WithRegistry)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $payload = Join-Path $root 'dist\installer-payload'
@@ -9,9 +10,45 @@ $sentinel = '{"volume":0.42,"tracks":[{"title":"Preserved user playlist"}]}'
 Set-Content -LiteralPath $settings -Value $sentinel -NoNewline
 & (Join-Path $payload 'install.ps1') -Destination $testRoot -Isolated
 if (!(Test-Path -LiteralPath (Join-Path $testRoot 'Winamp Craft.exe'))) { throw 'Installation failed' }
+if (!(Test-Path -LiteralPath (Join-Path $testRoot 'associations.ps1'))) { throw 'Installation is missing the Open with registration' }
 & (Join-Path $payload 'install.ps1') -Destination $testRoot -Isolated
 if ((Get-Content -LiteralPath $settings -Raw) -ne $sentinel) { throw 'Upgrade changed settings' }
+
+# "Open with Winamp Craft": every audio and playlist type gets a ProgID, an Open with entry, a
+# right-click verb and a Default apps capability, all pointing at the installed player with "%1".
+. (Join-Path $testRoot 'associations.ps1')
+$exe = Join-Path $testRoot 'Winamp Craft.exe'
+$plan = Get-WinampCraftRegistration $exe
+$open = '"{0}" "%1"' -f $exe
+foreach ($ext in $AudioExtensions + $PlaylistExtensions) {
+    $id = if ($AudioExtensions -contains $ext) { 'WinampCraft.AudioFile' } else { 'WinampCraft.Playlist' }
+    if (!($plan | Where-Object { $_.Key -eq "HKCU:\Software\Classes\$ext\OpenWithProgids" -and $_.Name -eq $id })) { throw "No Open with entry for $ext" }
+    if (!($plan | Where-Object { $_.Key -eq "HKCU:\Software\Classes\SystemFileAssociations\$ext\shell\WinampCraft.Open\command" -and $_.Value -eq $open })) { throw "No right-click verb for $ext" }
+}
+if (($plan | Where-Object { $_.Key -like '*\shell\open\command' -and $_.Value -ne $open }).Count -gt 0) { throw 'An open command is wrong' }
+if (($plan | Where-Object { $_.Key -eq 'HKCU:\Software\RegisteredApplications' }).Value -ne 'Software\WinampCraft\Capabilities') { throw 'Default apps registration is wrong' }
+$registry = 'Registry writes not run (use -WithRegistry).'
+if ($WithRegistry) {
+    # Register into a throwaway key under the current user, check it, then unregister.
+    $regRoot = 'HKCU:\Software\WinampCraft-InstallCheck'
+    New-Item -Path "$regRoot\Classes\.mp3\OpenWithProgids" -Force | Out-Null
+    Set-ItemProperty -LiteralPath "$regRoot\Classes\.mp3\OpenWithProgids" -Name 'Other.Player' -Value ''
+    Register-WinampCraftFiles $exe $regRoot
+    foreach ($entry in Get-WinampCraftRegistration $exe $regRoot) {
+        $actual = (Get-ItemProperty -LiteralPath $entry.Key -Name $entry.Name -ErrorAction SilentlyContinue).($entry.Name)
+        if ($actual -ne $entry.Value) { throw "Association missing: $($entry.Key) $($entry.Name)" }
+    }
+    Unregister-WinampCraftFiles $regRoot
+    foreach ($key in @("$regRoot\Classes\WinampCraft.AudioFile", "$regRoot\Classes\WinampCraft.Playlist", "$regRoot\Classes\Applications\Winamp Craft.exe", "$regRoot\WinampCraft", "$regRoot\Classes\SystemFileAssociations\.mp3\shell\WinampCraft.Open")) {
+        if (Test-Path -LiteralPath $key) { throw "Unregister left $key" }
+    }
+    $left = Get-ItemProperty -LiteralPath "$regRoot\Classes\.mp3\OpenWithProgids"
+    if ($null -ne $left.'WinampCraft.AudioFile' -or $left.'Other.Player' -ne '') { throw 'Unregister touched another program''s Open with entry' }
+    Remove-Item -LiteralPath $regRoot -Recurse -Force
+    $registry = 'Registry writes and removal checked in a throwaway key; other programs'' entries kept.'
+}
+
 & (Join-Path $testRoot 'uninstall.ps1') -Destination $testRoot -Isolated
 if (Test-Path -LiteralPath (Join-Path $testRoot 'Winamp Craft.exe')) { throw 'Uninstall left player executable' }
 if ((Get-Content -LiteralPath $settings -Raw) -ne $sentinel) { throw 'Uninstall changed settings' }
-'PASS: isolated per-user payload install, upgrade preserves settings, uninstall removes program and preserves data. Shell registration and clean-machine setup remain manual.' | Set-Content -LiteralPath (Join-Path $root 'dist\install-check.txt')
+"PASS: isolated per-user payload install, upgrade preserves settings, uninstall removes program and preserves data. Open with registration planned for $(($AudioExtensions + $PlaylistExtensions).Count) audio and playlist types. $registry Clean-machine setup remains manual." | Set-Content -LiteralPath (Join-Path $root 'dist\install-check.txt')

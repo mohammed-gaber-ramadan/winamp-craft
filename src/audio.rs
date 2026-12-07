@@ -6,8 +6,10 @@ pub struct State {
     pub karaoke: bool, pub vocal_gain:f32, pub playing: bool, pub loading: bool, pub finished: bool, pub position: f32, pub duration: f32,
     pub status:String,pub transition:Option<usize>, pub volume: f32, pub balance: f32, pub enabled: bool, pub preamp: f32, pub bands: [f32;10],
     pub spectrum: [f32;19], pub waveform: [f32;80], pub rate: u32, pub channels: u16, pub error: Option<String>,
+    /// A calm status message (not an error), such as the sound moving to new headphones.
+    pub notice: Option<String>,
 }
-impl Default for State { fn default()->Self { Self { karaoke:false,vocal_gain:0.5,playing:false,loading:false,finished:false,position:0.,duration:0.,status:String::new(),transition:None,volume:0.65,balance:0.,enabled:true,preamp:0.,bands:[0.;10],spectrum:[0.;19],waveform:[0.;80],rate:44100,channels:2,error:None } } }
+impl Default for State { fn default()->Self { Self { karaoke:false,vocal_gain:0.5,playing:false,loading:false,finished:false,position:0.,duration:0.,status:String::new(),transition:None,volume:0.65,balance:0.,enabled:true,preamp:0.,bands:[0.;10],spectrum:[0.;19],waveform:[0.;80],rate:44100,channels:2,error:None,notice:None } } }
 pub enum Command { Karaoke(Option<crate::karaoke::Stems>), Load(Option<PathBuf>,usize), Restore(Option<PathBuf>,usize,f32,bool), Pause, Stop, Unload, Seek(f32), Output(String), Prepare(Option<crate::mixer::Next>), Quality(f32,f32), Quit }
 pub struct Audio { pub shared: Arc<Mutex<State>>, tx: mpsc::Sender<Command> }
 impl Audio {
@@ -75,6 +77,18 @@ unsafe extern "system" {
 #[repr(C)]
 struct WaveCaps{manufacturer:u16,product:u16,version:u32,name:[u16;32],formats:u32,channels:u16,reserved:u16,support:u32}
 pub fn outputs()->Vec<String>{unsafe{(0..waveOutGetNumDevs()).filter_map(|i|{let mut c:WaveCaps=std::mem::zeroed();if waveOutGetDevCapsW(i as usize,&mut c,std::mem::size_of::<WaveCaps>()as u32)==0{Some(String::from_utf16_lossy(&c.name[..c.name.iter().position(|n|*n==0).unwrap_or(32)]))}else{None}}).collect()}}
+/// The Windows default playback device: (id, friendly name). The id changes when the person
+/// switches between speakers and headphones, even when no device is added or removed.
+pub fn default_output()->Option<(String,String)>{unsafe{
+ use windows::Win32::{Media::Audio::*,Foundation::PROPERTYKEY,System::Com::StructuredStorage::PropVariantToStringAlloc};
+ let enumerator:IMMDeviceEnumerator=CoCreateInstance(&MMDeviceEnumerator,None,CLSCTX_ALL).ok()?;
+ let device=enumerator.GetDefaultAudioEndpoint(eRender,eConsole).ok()?;
+ let raw=device.GetId().ok()?;let id=raw.to_string().unwrap_or_default();CoTaskMemFree(Some(raw.0 as _));
+ // PKEY_Device_FriendlyName
+ let key=PROPERTYKEY{fmtid:windows::core::GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),pid:14};
+ let name=device.OpenPropertyStore(STGM_READ).ok().and_then(|store|store.GetValue(&key).ok()).and_then(|v|PropVariantToStringAlloc(&v).ok()).map(|p|{let s=p.to_string().unwrap_or_default();CoTaskMemFree(Some(p.0 as _));s}).unwrap_or_default();
+ Some((id,name))
+}}
 fn output_id(name:&str)->u32{outputs().iter().position(|n|n==name).map(|i|i as u32).unwrap_or(u32::MAX)}
 unsafe fn reopen(device:&mut usize,blocks:&mut[Block],format:&WaveFormat,id:u32)->bool{
  let size=std::mem::size_of::<Header>()as u32;waveOutReset(*device);for b in blocks.iter_mut(){waveOutUnprepareHeader(*device,&mut*b.header,size);b.queued=false;}waveOutClose(*device);*device=0;
@@ -108,7 +122,7 @@ fn worker(rx:mpsc::Receiver<Command>, shared:Arc<Mutex<State>>) {
         }).collect();
 
         let mut stems:Option<crate::karaoke::Stems>=None;let mut source:Option<crate::mixer::Mixer>=None;let mut location=None;let mut demo_index=0;
-        let mut filters=[Filter::default();10];let mut was_playing=false;let mut output=String::new();let mut serial=0u64;let mut gain=1.;let mut crossfade=0.;let mut device_check=std::time::Instant::now();let mut known_outputs=outputs();let mut recover=false;
+        let mut filters=[Filter::default();10];let mut was_playing=false;let mut output=String::new();let mut serial=0u64;let mut gain=1.;let mut crossfade=0.;let mut device_check=std::time::Instant::now();let mut known_outputs=outputs();let mut known_default=default_output();let mut recover=false;
         'outer:loop {
             let mut commands:Vec<_>=rx.try_iter().collect();
             if let Some(last)=commands.iter().rposition(|c|matches!(c,Command::Seek(_))){commands=commands.into_iter().enumerate().filter(|(i,c)|!matches!(c,Command::Seek(_))||*i==last).map(|(_,c)|c).collect();}
@@ -164,7 +178,16 @@ fn worker(rx:mpsc::Receiver<Command>, shared:Arc<Mutex<State>>) {
                 let mut state=shared.lock().unwrap();state.karaoke=false;state.loading=true;state.finished=false;state.playing=before_pump_playing;
                 state.error=Some(format!("Karaoke unavailable. Returned to Original. {}",state.error.take().unwrap_or_default()));
             }
-            if device_check.elapsed()>Duration::from_secs(1){device_check=std::time::Instant::now();let now_outputs=outputs();let changed=output.is_empty()&&now_outputs!=known_outputs;let removed=!output.is_empty()&&!now_outputs.contains(&output);known_outputs=now_outputs;if recover||changed||removed{recover=false;output.clear();let position=shared.lock().unwrap().position;let ok=reopen(&mut device,&mut blocks,&format,u32::MAX);if source.is_some(){source.take();source=Some(if let Some(stems)=&stems{crate::mixer::Mixer::stems(stems,position)}else{crate::mixer::Mixer::new(location.clone(),demo_index,position)});}let mut state=shared.lock().unwrap();state.error=Some(if ok{"Audio device removed. Switched to the Windows default output.".into()}else{"No audio output is available. Connect speakers or headphones and select an output.".into()});if !ok{state.playing=false;}was_playing=false;}}
+            if device_check.elapsed()>Duration::from_secs(1){device_check=std::time::Instant::now();let now_outputs=outputs();let now_default=default_output();
+                // Following Windows' default: reopen when the default device or the device list changes
+                // (headphones plugged in, speakers chosen in the Windows sound flyout).
+                let default_moved=output.is_empty()&&now_default.as_ref().map(|d|&d.0)!=known_default.as_ref().map(|d|&d.0);
+                let changed=output.is_empty()&&(now_outputs!=known_outputs||default_moved);let removed=!output.is_empty()&&!now_outputs.contains(&output);known_outputs=now_outputs;known_default=now_default.clone();
+                if recover||changed||removed{let was_error=recover||removed;recover=false;output.clear();let position=shared.lock().unwrap().position;let ok=reopen(&mut device,&mut blocks,&format,u32::MAX);if source.is_some(){source.take();source=Some(if let Some(stems)=&stems{crate::mixer::Mixer::stems(stems,position)}else{crate::mixer::Mixer::new(location.clone(),demo_index,position)});}let mut state=shared.lock().unwrap();
+                    if !ok{state.error=Some("No audio output is available. Connect speakers or headphones and select an output.".into());state.playing=false;}
+                    else if was_error{state.error=Some("Audio device removed. Switched to the Windows default output.".into());}
+                    else{state.notice=Some(format!("Sound output: {}",now_default.map(|d|d.1).filter(|n|!n.is_empty()).unwrap_or_else(||"Windows default".into())));}
+                    was_playing=false;}}
             let state=shared.lock().unwrap().clone();
             if state.playing!=was_playing{if state.playing{waveOutRestart(device);}else{waveOutPause(device);}was_playing=state.playing;}
             if state.playing{

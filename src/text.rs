@@ -4,7 +4,9 @@ use std::collections::VecDeque;
 use windows::{core::w, Win32::{Foundation::{COLORREF, RECT}, Graphics::Gdi::*}};
 
 pub fn needs_shaping(text: &str) -> bool {
-    text.chars().any(|c| matches!(c as u32, 0x590..=0x8ff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff))
+    // Only logical-order Hebrew/Arabic needs the Windows shaper. Presentation forms come from
+    // the interface translator, already joined and in visual order, and draw as they are.
+    text.chars().any(|c| matches!(c as u32, 0x590..=0x8ff))
 }
 pub fn right_to_left(text: &str) -> bool {
     text.chars().find(|c| c.is_alphabetic()).is_some_and(|c| needs_shaping(&c.to_string()))
@@ -12,14 +14,18 @@ pub fn right_to_left(text: &str) -> bool {
 pub fn install_fonts(ctx: &egui::Context) {
     // Read Windows' font in place, without redistributing it.
     let dir = std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into())).join("Fonts");
-    if let Ok(bytes) = std::fs::read(dir.join("segoeui.ttf")) {
-        let mut fonts = egui::FontDefinitions::default();
-        fonts.font_data.insert("windows-unicode".into(), egui::FontData::from_owned(bytes).into());
-        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-            fonts.families.entry(family).or_default().push("windows-unicode".into());
+    let mut fonts = egui::FontDefinitions::default();
+    // Segoe UI covers most scripts; Tahoma adds the joined Arabic letter forms the translated
+    // interface draws with.
+    for (name, file) in [("windows-unicode", "segoeui.ttf"), ("windows-arabic", "tahoma.ttf")] {
+        if let Ok(bytes) = std::fs::read(dir.join(file)) {
+            fonts.font_data.insert(name.into(), egui::FontData::from_owned(bytes).into());
+            for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+                fonts.families.entry(family).or_default().push(name.into());
+            }
         }
-        ctx.set_fonts(fonts);
     }
+    ctx.set_fonts(fonts);
 }
 struct Canvas { dc: HDC, font: HFONT, old_font: HGDIOBJ, bitmap: HBITMAP, old_bitmap: HGDIOBJ }
 impl Drop for Canvas {

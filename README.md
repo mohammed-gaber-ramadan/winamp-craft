@@ -1,4 +1,4 @@
-# Winamp Craft 0.3
+# Winamp Craft 0.4
 
 A native Windows player for local music, with original demo audio, vector artwork, themes and visualizers. This is independent software and is not affiliated with Winamp.
 
@@ -23,6 +23,24 @@ ReplayGain offers Off, Track and Album modes, reading ID3 TXXX and FLAC Vorbis-c
 Save, rename, import and export custom EQ presets in Listening quality; built-in presets are retained. The theme editor previews, saves, imports, exports and resets original palettes. Spectrum, waveform and orbit visualizers use live audio. No external skins, copyrighted recordings or third-party visualizer code are bundled.
 
 Internet radio accepts direct HTTP(S) audio URLs supported by Windows Media Foundation and stores named favorites. Connecting, buffering, retry and unavailable-source states are shown. Failed connections retry up to three times with increasing delays; Reconnect starts another attempt. Station playlists/HLS, DRM and embedded web players are not supported. Radio/network playback is implemented but not accepted in this environment: its loopback test encounters WinINet 0x80072EE4 under the restricted account.
+
+## Windows integration (0.4)
+
+**Open with.** The installer registers Winamp Craft for the current user, for MP3, WAV, FLAC, M4A, AAC, WMA, AIFF, AIF, OGG, M3U, M3U8 and PLS. It appears in File Explorer's *Open with* list, in the right-click *Open with Winamp Craft* command, and in Settings > Default apps. It never makes itself the default. Uninstall removes only its own entries. Opening files while the player runs hands them to that player; a group of files opened together becomes one playlist.
+
+**Taskbar, media keys and sound devices.** Hovering over the taskbar button shows the cover, title, artist and Previous, Play/Pause and Next buttons. The Windows media flyout and media keys control playback and show the cover. With *Windows default* chosen as the output, playback follows speaker and headphone changes and says where the sound went.
+
+**Mini player.** Ctrl+M, the title-bar button or the tray menu switches to a small always-on-top window (title, transport, seek, volume, lyrics, sleep timer and menu). Switching *TOP* off lets it go behind other windows.
+
+**Sleep timer.** Stops after a chosen number of minutes or at the end of the current track, with an optional fade-out. Your volume comes back for the next song.
+
+**Lyrics.** Shows a same-name .lrc file, or lyrics embedded in the song (ID3 USLT/SYLT, FLAC LYRICS comments, or what Windows reads from other formats). Timed lines are highlighted and clickable. Arabic lines are shaped and read right to left.
+
+**Arabic and English interface.** Choose the language in the player menu; Arabic Windows starts in Arabic. Menus, dialogs, settings, tooltips and messages are translated, and dialogs line up right to left. The classic player face keeps its English legends, like the original.
+
+**Tag editor.** *Edit tags…* is in the playlist right-click menu, the music library and the player menu. Edit title, artist, album, track number and cover (PNG/JPEG up to 10 MB), then use *Preview changes* to compare before and after. *Save to file* only becomes available after a preview. MP3 (ID3v2.3/2.4) and FLAC tags are rewritten here, keeping all other tag fields; the audio is copied byte for byte and checked before the original file is replaced. M4A and WMA text fields are saved through Windows; Windows can't store their covers. If the song is playing, it pauses briefly while saving and then continues.
+
+**Backup.** *Back up settings and playlists…* saves playlists, the play queue, radio favorites, custom EQ presets, themes, music folders and preferences to one `.wcbackup` file. Machine-specific paths such as the Karaoke runtime are left out. *Restore from backup…* shows what the file holds and either merges it into your collections (same-named items take the backup's version) or replaces them.
 
 ## Karaoke vocal control
 
@@ -49,17 +67,18 @@ Use --offline after dependencies are cached. Optional machine-specific setup goe
 
 packaging/check.ps1 tests the payload in target/install-check without changing the real Start menu or registry. A separate clean Windows machine must verify setup launch, real registration, uninstall, Windows policy/signing prompts, codec availability, system playback controls, actual tray clicks, device removal and Narrator. Do not treat the isolated payload check as a completed clean-machine acceptance test.
 
-GitHub Actions runs Windows builds, regression tests and packaging. A version tag matching Cargo.toml prepares an unpublished draft release with the text in RELEASE_NOTES.md. Version 0.3.0 is tagged locally as v0.3.0; nothing has been pushed or published. See VERIFICATION.md and roadmap-delivery.txt for actual results and commits.
+GitHub Actions runs Windows builds, regression tests and packaging. A version tag matching Cargo.toml prepares an unpublished draft release with the text in RELEASE_NOTES.md. Version 0.3.0 is tagged locally as v0.3.0; 0.4.0 is on the feature branch and untagged. Nothing has been pushed or published. See VERIFICATION.md and roadmap-delivery.txt for actual results and commits.
 
 Diagnostic modes (never change user settings):
 
 - --audio-smoke-test [local-file]: Windows output, spectrum, pause/seek/resume/stop.
 - --roadmap-smoke-test: requires check.cmd's generated two-hour fixture; measures startup and private memory, seeking near the end, paused restore, output switching and missing-file errors.
 - --feature-smoke-test: presets and native tray lifecycle, with an explicit registration SKIP for a restricted shell.
-- --screenshot shots/player.png: exports the player and exits. Optional --show-library, --show-karaoke, --show-listening, --show-theme-editor, --show-radio or --show-visualizer opens a new view for inspection; --theme 0..9, --show-themes and --show-presets are retained.
+- --windows-integration-check: on a normal desktop, checks the tray icon, taskbar buttons, the Windows media session, output switching, handing files to a running copy, the mini player and the sleep timer, using a silent tone and private settings; writes windows-integration-check.txt.
+- --screenshot shots/player.png: exports the player and exits. Also --mini, --language ar|en, --show-menu, --show-lyrics, --show-sleep and --show-tags <song>. Optional --show-library, --show-karaoke, --show-listening, --show-theme-editor, --show-radio or --show-visualizer opens a new view for inspection; --theme 0..9, --show-themes and --show-presets are retained.
 - Run the ignored network fixture explicitly from a normal Windows desktop: check.cmd -- --ignored.
 
-L / Ctrl+O opens files; X plays; C / Space pauses/resumes; V stops; Z/B previous/next; Left/Right seek; Up/Down adjust volume; J searches; Delete removes; Ctrl+S exports M3U; Alt+G/Alt+E toggle panels. Tab navigates controls and arrow keys adjust focused sliders.
+Ctrl+M switches the mini player; L / Ctrl+O opens files; X plays; C / Space pauses/resumes; V stops; Z/B previous/next; Left/Right seek; Up/Down adjust volume; J searches; Delete removes; Ctrl+S exports M3U; Alt+G/Alt+E toggle panels. Tab navigates controls and arrow keys adjust focused sliders.
 
 Generated fixtures, media, local settings, caches, packages and verification outputs are excluded from Git. Exact third-party dependency versions are in Cargo.lock; package notices and collected license texts accompany the binaries.
 

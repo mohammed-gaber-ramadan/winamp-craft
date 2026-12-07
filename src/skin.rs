@@ -11,7 +11,7 @@ pub const EQ_HEIGHT:f32=116.;
 pub const PLAYLIST_HEIGHT:f32=116.;
 pub const PLAYLIST_ROWS:usize=6;
 #[derive(Clone,Copy)]
-pub enum Icon { Previous, Play, Pause, Stop, Next, Eject, Minimize, Shade, Unshade, Close }
+pub enum Icon { Previous, Play, Pause, Stop, Next, Eject, Minimize, Shade, Unshade, Close, Mini, Full }
 pub struct Skin { pub p:egui::Painter,pub origin:Pos2,pub scale:f32,pub theme:crate::themes::Theme }
 impl Skin {
     pub fn new(ui:&egui::Ui,scale:f32,theme:usize)->Self {Self{p:ui.painter().clone(),origin:ui.min_rect().min,scale,theme:crate::themes::theme(theme)}}
@@ -65,7 +65,7 @@ impl Skin {
         let offset=if down{0.5}else{0.};
         crate::text::paint(&self.p,self.pos(x+w/2.+offset,y+h/2.+offset),egui::Align2::CENTER_CENTER,label,egui::FontId::monospace(font_size*self.scale),if lit{self.theme.accent}else{self.theme.text});
         self.focus(&response,x,y,w,h);
-        response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip)
+        response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(crate::i18n::t(tip))
     }
     fn control_face(&self,x:f32,y:f32,w:f32,h:f32,down:bool,hover:bool,lit:bool) {
         let rect=self.rect(x,y,w,h);
@@ -99,6 +99,8 @@ impl Skin {
             Icon::Shade=>{line(1.,2.,15.,2.);line(1.,2.,1.,14.);line(15.,2.,15.,14.);line(1.,14.,15.,14.);bar(2.,3.,14.,6.);}
             Icon::Unshade=>{line(1.,4.,15.,4.);line(1.,4.,1.,12.);line(15.,4.,15.,12.);line(1.,12.,15.,12.);}
             Icon::Close=>{line(2.,2.,14.,14.);line(14.,2.,2.,14.);}
+            Icon::Mini=>{line(1.,2.,15.,2.);line(1.,2.,1.,14.);line(15.,2.,15.,14.);line(1.,14.,15.,14.);bar(7.,8.,14.,13.);}
+            Icon::Full=>{line(1.,2.,15.,2.);line(1.,2.,1.,14.);line(15.,2.,15.,14.);line(1.,14.,15.,14.);bar(2.,3.,14.,5.5);line(5.,11.,11.,11.);line(8.,8.,8.,13.5);}
         }
     }
     pub fn window_button(&self,ui:&egui::Ui,id:&str,x:f32,y:f32,kind:Icon,tip:&str)->Response {
@@ -109,7 +111,7 @@ impl Skin {
         let shift=if down{0.4}else{0.};
         self.icon(x+2.+shift,y+2.+shift,5.,5.,kind,self.theme.text);
         self.focus(&r,x,y,9.,9.);
-        r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip)
+        r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(crate::i18n::t(tip))
     }
     pub fn hslider(&self,ui:&egui::Ui,id:&str,x:f32,y:f32,w:f32,value:&mut f32,min:f32,max:f32,color:Color32,tip:&str)->Response {
         let thumb=if id=="seek"{29.}else{14.};let r=ui.interact(self.rect(x,y,w,10.),Id::new(id),Sense::click_and_drag());
@@ -123,7 +125,7 @@ impl Skin {
         let sx=x+fraction*(w-thumb);
         self.metal(sx,y,thumb,10.,r.is_pointer_button_down_on());self.fill(sx+2.,y+2.,thumb-4.,6.,GOLD);
         for i in 0..3{self.line(sx+thumb/2.-3.+i as f32*3.,y+3.,sx+thumb/2.-3.+i as f32*3.,y+6.,Color32::from_rgb(83,80,59));}
-        r.on_hover_text(tip)
+        r.on_hover_text(crate::i18n::t(tip))
     }
     pub fn vslider(&self,ui:&egui::Ui,id:&str,x:f32,y:f32,value:&mut f32)->Response {
         let r=ui.interact(self.rect(x-3.,y,15.,55.),Id::new(id),Sense::click_and_drag());
@@ -165,6 +167,6 @@ impl Skin {
         let color=if compact{self.theme.text}else{self.theme.display};
         self.icon(x+(w-size)/2.+offset,y+(h-size)/2.+offset,size,size,kind,color);
         self.focus(&r,x,y,w,h);
-        r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip)
+        r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(crate::i18n::t(tip))
     }
 }

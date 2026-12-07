@@ -14,7 +14,7 @@ foreach ($folder in @($payload,$portable)) {
     Copy-Item -LiteralPath (Join-Path $root 'THIRD_PARTY_NOTICES.txt') -Destination $folder -Force
 }
 Set-Content -LiteralPath (Join-Path $portable 'portable.txt') -Value 'Keep settings beside this executable.'
-foreach ($name in @('install.ps1','uninstall.ps1')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $payload -Force }
+foreach ($name in @('install.ps1','uninstall.ps1','associations.ps1')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $payload -Force }
 $version = (Select-String -Path (Join-Path $root 'Cargo.toml') -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
 $licenseFile = Join-Path $dist 'THIRD_PARTY_LICENSES.txt'
 $cache = if (Test-Path -LiteralPath (Join-Path $root '.cargo-home')) { Join-Path $root '.cargo-home' } elseif ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
@@ -61,6 +61,7 @@ FILE4="uninstall.ps1"
 FILE5="THIRD_PARTY_LICENSES.txt"
 FILE6="KARAOKE.md"
 FILE7="karaoke-setup.ps1"
+FILE8="associations.ps1"
 [SourceFiles]
 SourceFiles0=.\
 [SourceFiles0]
@@ -72,6 +73,7 @@ SourceFiles0=.\
 %FILE5%=
 %FILE6%=
 %FILE7%=
+%FILE8%=
 "@
 $sedPath = Join-Path $payload 'setup.sed'
 Set-Content -LiteralPath $sedPath -Value $sed -Encoding ASCII

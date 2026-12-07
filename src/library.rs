@@ -13,11 +13,11 @@ pub fn fingerprint(path:&Path)->std::io::Result<String>{
  Ok(format!("{len:x}-{hash:x}"))
 }
 unsafe fn property(store:&IPropertyStore,name:&str)->Option<PROPVARIANT>{let w:Vec<u16>=name.encode_utf16().chain(Some(0)).collect();let mut key=PROPERTYKEY::default();PSGetPropertyKeyFromName(PCWSTR(w.as_ptr()),&mut key).ok()?;store.GetValue(&key).ok()}
-unsafe fn text(store:&IPropertyStore,name:&str)->String{
+pub(crate) unsafe fn text(store:&IPropertyStore,name:&str)->String{
  let Some(mut v)=property(store,name)else{return String::new()};
  let result=PropVariantToStringAlloc(&v).or_else(|_|PropVariantGetStringElem(&v,0)).ok().map(|p|{let s=p.to_string().unwrap_or_default();CoTaskMemFree(Some(p.0 as _));s}).unwrap_or_default();let _=PropVariantClear(&mut v);result
 }
-unsafe fn number(store:&IPropertyStore,name:&str)->u64{let Some(mut v)=property(store,name)else{return 0};let n=PropVariantToUInt64(&v).unwrap_or(0);let _=PropVariantClear(&mut v);n}
+pub(crate) unsafe fn number(store:&IPropertyStore,name:&str)->u64{let Some(mut v)=property(store,name)else{return 0};let n=PropVariantToUInt64(&v).unwrap_or(0);let _=PropVariantClear(&mut v);n}
 pub fn read(path:&Path,cache:&Path)->Entry{
  let mut e=Entry{path:path.to_owned(),title:path.file_stem().unwrap_or_default().to_string_lossy().into_owned(),..Default::default()};
  e.fingerprint=fingerprint(path).unwrap_or_default();

@@ -33,6 +33,9 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             & ./target/release/winamp-craft.exe --feature-smoke-test
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $check = Start-Process ./target/release/winamp-craft.exe -ArgumentList '--windows-integration-check' -PassThru -Wait
+            Get-Content ./target/release/windows-integration-check.txt
+            if ($check.ExitCode -or (Select-String -Path ./target/release/windows-integration-check.txt -Pattern '^FAIL' -Quiet)) { exit 1 }
           } else { "SKIP: tray audio lifecycle requires an audio output." | Set-Content tray-runner-status.txt }
           & ./target/release/winamp-craft.exe --screenshot shots/ci.png
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -40,7 +43,8 @@ jobs:
         shell: pwsh
         run: |
           ./packaging/package.ps1
-          ./packaging/check.ps1
+          # Clean runner: also write and remove the Open with registration in a throwaway key.
+          ./packaging/check.ps1 -WithRegistry
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -53,3 +57,4 @@ jobs:
             *-runner-status.txt
             target/release/*-test.txt
             target/release/*-failure.txt
+            target/release/windows-integration-check.txt
