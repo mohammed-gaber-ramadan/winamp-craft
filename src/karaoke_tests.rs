@@ -432,7 +432,8 @@ fn cache_completion_is_rejected_if_source_changes_before_ui_poll() {
     let mut k=Karaoke::default();k.config.model=model.clone();k.target=Some(stems.source.clone());
     let (tx,rx)=mpsc::channel();k.job=Some(Job{origin:(k.target.clone(),model.clone(),stamp(&stems.source),stamp(&model)),cancel:Arc::new(AtomicBool::new(false)),rx});
     tx.send(Event::Ready(stems.clone(),"late".into())).unwrap();
-    fs::write(&model,b"changed").unwrap();k.poll();assert!(k.ready.is_none());assert!(!k.busy());
+    // A different size makes the change visible even when Windows reuses the same write time.
+    fs::write(&model,b"changed model").unwrap();k.poll();assert!(k.ready.is_none());assert!(!k.busy());
 }
 #[test]
 fn existing_cpu_runtime_is_verified_and_recovers_from_failed_validation() {

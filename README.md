@@ -1,4 +1,4 @@
-# Winamp Craft 0.2
+# Winamp Craft 0.3
 
 A native Windows player for local music, with original demo audio, vector artwork, themes and visualizers. This is independent software and is not affiliated with Winamp.
 
@@ -49,7 +49,7 @@ Use --offline after dependencies are cached. Optional machine-specific setup goe
 
 packaging/check.ps1 tests the payload in target/install-check without changing the real Start menu or registry. A separate clean Windows machine must verify setup launch, real registration, uninstall, Windows policy/signing prompts, codec availability, system playback controls, actual tray clicks, device removal and Narrator. Do not treat the isolated payload check as a completed clean-machine acceptance test.
 
-GitHub Actions runs Windows builds, regression tests and packaging. A version tag matching Cargo.toml prepares an unpublished draft release; no tag or release was created in this work. GitHub access is blocked here. See VERIFICATION.md and roadmap-delivery.txt for actual results and commits.
+GitHub Actions runs Windows builds, regression tests and packaging. A version tag matching Cargo.toml prepares an unpublished draft release with the text in RELEASE_NOTES.md. Version 0.3.0 is tagged locally as v0.3.0; nothing has been pushed or published. See VERIFICATION.md and roadmap-delivery.txt for actual results and commits.
 
 Diagnostic modes (never change user settings):
 

@@ -17,7 +17,7 @@ try {
         $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\WinampCraft'
         New-Item -Path $key -Force | Out-Null
         $values = @{
-            DisplayName = 'Winamp Craft'; DisplayVersion = '0.2.0'
+            DisplayName = 'Winamp Craft'; DisplayVersion = '0.3.0'
             Publisher = 'Winamp Craft'; InstallLocation = $Destination
             UninstallString = ('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}"' -f (Join-Path $Destination 'uninstall.ps1'))
         }

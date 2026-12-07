@@ -28,9 +28,9 @@ jobs:
             dist/*.zip
             dist/*Setup.exe
             dist/SHA256SUMS.txt
-      - name: Prepare unpublised draft release
+      - name: Prepare unpublished draft release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          gh release create $env:GITHUB_REF_NAME --draft --title "Winamp Craft $env:GITHUB_REF_NAME" --notes "Windows candidate. Review VERIFICATION.md and perform the clean-machine checklist before publishing." dist/*.zip dist/*Setup.exe dist/SHA256SUMS.txt
+          gh release create $env:GITHUB_REF_NAME --draft --title "Winamp Craft $env:GITHUB_REF_NAME" --notes-file RELEASE_NOTES.md dist/*.zip dist/*Setup.exe dist/SHA256SUMS.txt
