@@ -15,7 +15,7 @@ if (Test-Path -LiteralPath $associations) {
     if (!$Isolated) { Unregister-WinampCraftFiles } elseif ($RegistryRoot) { Unregister-WinampCraftFiles $RegistryRoot }
 }
 # Remove only the installed, explicitly named files. Never recursively delete user folders.
-foreach ($name in @('Winamp Craft.exe', 'README.txt', 'THIRD_PARTY_NOTICES.txt', 'THIRD_PARTY_LICENSES.txt', 'KARAOKE.md', 'karaoke-setup.ps1', 'uninstall.ps1', 'associations.ps1')) {
+foreach ($name in @('Winamp Craft.exe', 'README.txt', 'THIRD_PARTY_NOTICES.txt', 'THIRD_PARTY_LICENSES.txt', 'KARAOKE.md', 'karaoke-setup.ps1', 'uninstall.ps1', 'associations.ps1', 'LICENSE.txt')) {
     $path = Join-Path $Destination $name
     if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
 }

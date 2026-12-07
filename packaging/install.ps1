@@ -5,7 +5,7 @@ try {
     $default = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Programs\Winamp Craft'))
     if (!$Isolated -and $Destination -ne $default) { throw 'Unexpected install directory.' }
     New-Item -ItemType Directory -Path $Destination -Force | Out-Null
-    foreach ($name in @('Winamp Craft.exe', 'README.txt', 'THIRD_PARTY_NOTICES.txt', 'THIRD_PARTY_LICENSES.txt', 'KARAOKE.md', 'karaoke-setup.ps1', 'uninstall.ps1', 'associations.ps1')) {
+    foreach ($name in @('Winamp Craft.exe', 'README.txt', 'THIRD_PARTY_NOTICES.txt', 'THIRD_PARTY_LICENSES.txt', 'KARAOKE.md', 'karaoke-setup.ps1', 'uninstall.ps1', 'associations.ps1', 'LICENSE.txt')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $Destination $name) -Force
     }
     . (Join-Path $Destination 'associations.ps1')

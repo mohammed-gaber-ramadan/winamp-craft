@@ -12,6 +12,7 @@ foreach ($folder in @($payload,$portable)) {
     Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination (Join-Path $folder 'README.txt') -Force
     foreach ($name in @('KARAOKE.md','karaoke-setup.ps1')) { Copy-Item -LiteralPath (Join-Path $root $name) -Destination $folder -Force }
     Copy-Item -LiteralPath (Join-Path $root 'THIRD_PARTY_NOTICES.txt') -Destination $folder -Force
+    Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $folder 'LICENSE.txt') -Force
 }
 Set-Content -LiteralPath (Join-Path $portable 'portable.txt') -Value 'Keep settings beside this executable.'
 foreach ($name in @('install.ps1','uninstall.ps1','associations.ps1')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $payload -Force }
@@ -27,7 +28,7 @@ foreach ($package in $packages) {
 [IO.File]::WriteAllText($licenseFile, $licenses.ToString())
 foreach ($folder in @($payload,$portable)) { Copy-Item -LiteralPath $licenseFile -Destination $folder -Force }
 $zip = Join-Path $dist "Winamp-Craft-$version-Portable.zip"
-Compress-Archive -LiteralPath (Join-Path $portable 'Winamp Craft.exe'),(Join-Path $portable 'portable.txt'),(Join-Path $portable 'README.txt'),(Join-Path $portable 'THIRD_PARTY_NOTICES.txt'),(Join-Path $portable 'THIRD_PARTY_LICENSES.txt'),(Join-Path $portable 'KARAOKE.md'),(Join-Path $portable 'karaoke-setup.ps1') -DestinationPath $zip -Force
+Compress-Archive -LiteralPath (Join-Path $portable 'Winamp Craft.exe'),(Join-Path $portable 'portable.txt'),(Join-Path $portable 'README.txt'),(Join-Path $portable 'THIRD_PARTY_NOTICES.txt'),(Join-Path $portable 'THIRD_PARTY_LICENSES.txt'),(Join-Path $portable 'KARAOKE.md'),(Join-Path $portable 'karaoke-setup.ps1'),(Join-Path $portable 'LICENSE.txt') -DestinationPath $zip -Force
 $setup = Join-Path $dist "Winamp-Craft-$version-Setup.exe"
 $sed = @"
 [Version]
@@ -62,6 +63,7 @@ FILE5="THIRD_PARTY_LICENSES.txt"
 FILE6="KARAOKE.md"
 FILE7="karaoke-setup.ps1"
 FILE8="associations.ps1"
+FILE9="LICENSE.txt"
 [SourceFiles]
 SourceFiles0=.\
 [SourceFiles0]
@@ -74,10 +76,13 @@ SourceFiles0=.\
 %FILE6%=
 %FILE7%=
 %FILE8%=
+%FILE9%=
 "@
 $sedPath = Join-Path $payload 'setup.sed'
 Set-Content -LiteralPath $sedPath -Value $sed -Encoding ASCII
 $process = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\iexpress.exe') -WorkingDirectory $payload -ArgumentList "/N /Q setup.sed" -WindowStyle Hidden -Wait -PassThru
 if ($process.ExitCode -ne 0 -or !(Test-Path -LiteralPath $setup)) { throw "IExpress failed: exit $($process.ExitCode)" }
-Get-FileHash -LiteralPath $zip,$setup -Algorithm SHA256 | Format-Table -AutoSize | Out-String | Set-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt')
+Get-FileHash -LiteralPath $zip,$setup -Algorithm SHA256 |
+    ForEach-Object { '{0}  {1}' -f $_.Hash.ToLowerInvariant(), [IO.Path]::GetFileName($_.Path) } |
+    Set-Content -LiteralPath (Join-Path $dist 'SHA256SUMS.txt') -Encoding ASCII
 Write-Output "Created $zip and $setup"

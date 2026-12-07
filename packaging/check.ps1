@@ -11,6 +11,7 @@ Set-Content -LiteralPath $settings -Value $sentinel -NoNewline
 & (Join-Path $payload 'install.ps1') -Destination $testRoot -Isolated
 if (!(Test-Path -LiteralPath (Join-Path $testRoot 'Winamp Craft.exe'))) { throw 'Installation failed' }
 if (!(Test-Path -LiteralPath (Join-Path $testRoot 'associations.ps1'))) { throw 'Installation is missing the Open with registration' }
+if ((Get-Content -LiteralPath (Join-Path $testRoot 'LICENSE.txt') -Raw) -ne (Get-Content -LiteralPath (Join-Path $root 'LICENSE') -Raw)) { throw 'Installed license does not match the project license' }
 & (Join-Path $payload 'install.ps1') -Destination $testRoot -Isolated
 if ((Get-Content -LiteralPath $settings -Raw) -ne $sentinel) { throw 'Upgrade changed settings' }
 
@@ -50,5 +51,6 @@ if ($WithRegistry) {
 
 & (Join-Path $testRoot 'uninstall.ps1') -Destination $testRoot -Isolated
 if (Test-Path -LiteralPath (Join-Path $testRoot 'Winamp Craft.exe')) { throw 'Uninstall left player executable' }
+if (Test-Path -LiteralPath (Join-Path $testRoot 'LICENSE.txt')) { throw 'Uninstall left project license' }
 if ((Get-Content -LiteralPath $settings -Raw) -ne $sentinel) { throw 'Uninstall changed settings' }
 "PASS: isolated per-user payload install, upgrade preserves settings, uninstall removes program and preserves data. Open with registration planned for $(($AudioExtensions + $PlaylistExtensions).Count) audio and playlist types. $registry Clean-machine setup remains manual." | Set-Content -LiteralPath (Join-Path $root 'dist\install-check.txt')
