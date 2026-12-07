@@ -67,7 +67,7 @@ Use --offline after dependencies are cached. The setup EXE opens a step-by-step 
 
 packaging/check.ps1 tests the payload in target/install-check without changing the real Start menu or registry. A separate clean Windows machine must verify setup launch, real registration, uninstall, Windows policy/signing prompts, codec availability, system playback controls, actual tray clicks, device removal and Narrator. Do not treat the isolated payload check as a completed clean-machine acceptance test.
 
-GitHub Actions runs Windows builds, regression tests and packaging. A version tag matching Cargo.toml prepares an unpublished draft release with the text in RELEASE_NOTES.md. Versions 0.3.0 and 0.4.0 are tagged locally as v0.3.0 and v0.4.0; nothing has been pushed or published. See VERIFICATION.md and roadmap-delivery.txt for actual results and commits.
+GitHub Actions runs Windows builds, regression tests and packaging. A version tag matching Cargo.toml prepares an unpublished draft release with the text in RELEASE_NOTES.md. Versions 0.3.0 and 0.4.0 are tagged and v0.4.0 is published on GitHub; 0.4.1 is tagged locally as v0.4.1 and not yet pushed or published. See VERIFICATION.md and roadmap-delivery.txt for actual results and commits.
 
 Diagnostic modes (never change user settings):
 
