@@ -856,6 +856,7 @@ impl Player {
     }
     fn move_selected(&mut self,delta:isize){if let Some(i)=self.selected{if !self.settings.tracks.is_empty(){let j=(i as isize+delta).clamp(0,self.settings.tracks.len()as isize-1)as usize;self.reorder(i,j);}}}
     fn keyboard(&mut self,ctx:&egui::Context,state:&State){
+        if self.jump && ctx.input(|i|i.key_pressed(egui::Key::Escape)){self.jump=false;return;}
         if ctx.wants_keyboard_input()||ctx.memory(|m|m.focused()).is_some_and(|id|["volume","balance","seek","preamp","band0","band1","band2","band3","band4","band5","band6","band7","band8","band9"].iter().any(|name|id==Id::new(name))){return;}
         let mut mini=None;
         ctx.input(|i|{
