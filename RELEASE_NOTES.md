@@ -1,12 +1,31 @@
-# Winamp Craft v0.4.2 candidate
+# Winamp Craft v0.5.0
 
-Unpublished reliability patch based on published v0.4.1 (b4d2c82). The Classic player face, transport, equalizer, playlist, mini player and shortcut assignments are retained.
+Prepared 2026-12-08. This release combines the library and playlist update with the reliability fixes developed after v0.4.1.
 
-- Audio now keeps its worker alive when no output opens at startup and retries failed output recovery. Missing named outputs visibly fall back to Windows default. A complete outage preserves the track and queue for resuming after recovery.
-- Arabic and mixed-script text in library search, track search and tag drafts uses a native Windows editing dialog with joined text. Apply returns the draft; Cancel leaves it unchanged. Tag files still change only after Preview and Save.
-- Track search no longer repeatedly steals keyboard focus from the following control.
-- Added repeatable native text and candidate capture diagnostics.
+## Library and playlists
 
-This candidate is NOT release-approved. Clean-profile setup/upgrade/uninstall, real Explorer batches, physical media keys, removable outputs, actual Windows DPI/monitor changes, mixed-language physical editing and Narrator require acceptance evidence. The restricted-session taskbar/media failures remain open. See docs/v0.4.2-candidate.md for the full matrix and package evidence.
+- Browse music by artist, album, genre or folder, with cached search and virtualized lists.
+- Play or queue a complete album in disc and track order, using album-artist metadata to keep collections together.
+- Keep the library up to date through local-folder notifications and incremental scans that reuse unchanged metadata. Unavailable folders remain indexed; network folders use manual refresh.
+- Import Unicode M3U/M3U8 and numbered PLS playlists with missing/unsupported entry previews, duplicate preservation and explicit replacement of existing playlists.
+- Repair missing playlist files through folder-prefix replacement or individual matching; play, queue or repair saved playlists.
+- Store the library in a separate versioned journal with guarded migration, an original-settings backup, interrupted-write recovery, durable moved-file aliases and index rebuilding.
 
-Radio network acceptance and fresh real CPU/GPU Karaoke setup are P1 deferrals. Existing optional setup choices are retained from v0.4.1 without new verification claims. v0.5.0 library integration waits for the patch gate and release decision.
+## Reliability fixes
+
+- Keep the audio worker available when no output opens at startup and retry output recovery. Missing selected outputs fall back visibly to Windows default; a complete outage retains the track and queue.
+- Edit Arabic and mixed-script searches and tag drafts through native Windows dialogs with joined text. Cancel preserves drafts; tag files change only after Preview and Save.
+- Prevent track search from repeatedly taking focus, and allow Escape to dismiss it while its field has focus.
+- Retain the Classic layout, shortcuts, immediate Open/ADD behavior and M3U export.
+
+## Packages and upgrade
+
+Use Winamp-Craft-0.5.0-Setup.exe for the installed player or extract Winamp-Craft-0.5.0-Portable.zip for a separate portable profile. SHA256SUMS.txt identifies both packages. Both include these notes and license information. Back up settings and playlists before upgrading; library migration also preserves the original settings file.
+
+## Verification and known limitations
+
+The local release build and 56 automated tests passed; one pre-existing network fixture remains ignored. A synthetic 50,000-entry native search probe measured about 32 ms at the 95th percentile; this is not physical 50,000-file acceptance. Detailed evidence and remaining checks are in docs/v0.5.0-candidate.md and docs/v0.4.2-candidate.md.
+
+Manual acceptance remains open for real installed-profile upgrades, removable drives and outputs, full playlist import/save/restart workflows, physical Arabic keyboard/IME editing, Windows media keys and tray interactions, actual DPI/monitor changes and Narrator. Taskbar and media-service diagnostics failed in the restricted session. Original Winamp likeness is unverified; Classic comparisons use the existing Craft baseline.
+
+Automatic network-share watching, multiple-playlist batch import, radio network acceptance and fresh real CPU/GPU Karaoke setup remain deferred. The owner authorized merging to main and preparing this release; public publication and completion of the remaining acceptance checks are separate steps.

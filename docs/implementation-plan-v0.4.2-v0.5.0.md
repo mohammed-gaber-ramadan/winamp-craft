@@ -72,6 +72,10 @@ Reuse the existing M3U/M3U8 and PLS parser behavior. Add an explicit **Import pl
 - P1 includes batch import of multiple playlists and automatic watching of network shares. Keep manual refresh available for reachable shares through the existing folder flow. Ship these additions only after P0 acceptance is complete.
 - P2 includes smart playlists, batch tag edits, new decoder formats, WASAPI, deeper ReplayGain work, third-party skins and plugins, streaming-service accounts, video and mobile sync. Keep these in the roadmap after v0.5.
 
+## Owner steering on 2026-12-08
+
+The owner explicitly requested: “proceed with v0.5.0 and will review all together later.” Integrate LIB-1 through LIB-3 after the local patch candidate and prepare LIB-4 evidence for combined review. The earlier patch gate no longer blocks development. Unverified P0 acceptance remains open, and this is not authorization to merge or publish.
+
 ## Delivery order and release decision
 
 1. Establish the v0.4.1 baseline with installed and portable profiles, existing commands, and Classic screenshots. Reproduce patch gaps before editing. Work PATCH-1 through PATCH-4, then package separate v0.4.2 candidates for Windows acceptance.
@@ -79,3 +83,7 @@ Reuse the existing M3U/M3U8 and PLS parser behavior. Add an explicit **Import pl
 3. For each candidate, record the commit, version, build and test commands, environment, outcomes, known gaps, and where to find logs, screenshots and package hashes. A skipped P0 check stays open until there is evidence. Report P1 deferrals in the candidate notes. Hand over the candidate and evidence for a release decision.
 
 **Project references.** [Current behavior and commands](../README.md) · [Windows verification and open checks](v0.4-feature-report.md) · [Karaoke verification](../KARAOKE_VERIFICATION.md) · [Packaging verification](../packaging/check.ps1)
+
+## Release preparation authorization on 2026-12-08
+
+The owner subsequently requested merging to main and preparing the release with its release notes. This authorizes the merge and release preparation; previous merge holds are superseded. Unverified acceptance remains open and public publication is pending.

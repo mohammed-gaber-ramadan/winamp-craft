@@ -16,7 +16,7 @@ try {
     $versionFile = Join-Path $PSScriptRoot 'version.txt'
     $version = if (Test-Path -LiteralPath $versionFile) { (Get-Content -LiteralPath $versionFile -Raw).Trim() } else { '0.0.0' }
     New-Item -ItemType Directory -Path $Destination -Force | Out-Null
-    foreach ($name in @('Winamp Craft.exe', 'README.txt', 'THIRD_PARTY_NOTICES.txt', 'THIRD_PARTY_LICENSES.txt', 'KARAOKE.md', 'karaoke-setup.ps1', 'uninstall.ps1', 'associations.ps1', 'LICENSE.txt', 'winamp-craft.ico', 'version.txt')) {
+    foreach ($name in @('Winamp Craft.exe', 'README.txt', 'RELEASE_NOTES.md', 'THIRD_PARTY_NOTICES.txt', 'THIRD_PARTY_LICENSES.txt', 'KARAOKE.md', 'karaoke-setup.ps1', 'uninstall.ps1', 'associations.ps1', 'LICENSE.txt', 'winamp-craft.ico', 'version.txt')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $Destination $name) -Force
     }
     $exe = Join-Path $Destination 'Winamp Craft.exe'

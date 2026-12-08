@@ -1,4 +1,4 @@
-# Winamp Craft 0.4.2 candidate
+# Winamp Craft 0.5.0
 
 A native Windows player for local music, with original demo audio, vector artwork, themes and visualizers. This is independent software and is not affiliated with Winamp.
 
@@ -46,7 +46,18 @@ Internet radio accepts direct HTTP(S) audio URLs supported by Windows Media Foun
 
 Click **KARAOKE** above the song display or use **Karaoke vocal control** in the player menu. Prepare a local song in the background, then adjust **Vocals**, select **Instrumental**, or return to **Original** while preserving playback position and pause state. Preparation supports progress, cancellation, retry and a validated local cache; generated files can be cleared without touching music. An optional local Demucs runtime and model are required; CPU and automatic CUDA selection are implemented. No model or runtime is bundled. Read [KARAOKE.md](KARAOKE.md) for setup, download estimates, licensing and limitations, and [KARAOKE_VERIFICATION.md](KARAOKE_VERIFICATION.md) for actual tests and unverified model/listening quality.
 
-## v0.4.2 reliability candidate
+
+## v0.5.0 library and playlists
+
+Music library now keeps a versioned index separately from preferences. First launch seeds it from the saved library and preserves `settings.before-v0.5.0.json`; a committed index is required before settings omit the old library. Changed metadata is appended in complete transactions, interrupted final writes are ignored and repaired on retry, and the index can be rebuilt without changing music or saved playlists. Local Windows folder notifications trigger batched background reconciliation; startup and **Rescan folders** reconcile changes made while closed. Unchanged files reuse their size/modified-time stamps and metadata. Disconnected folders retain unavailable entries. **Remove folder** removes its library entries and keeps media files and saved references. Network shares use manual refresh in this candidate.
+
+Browse **Artists**, **Albums**, **Genres**, or **Folders**, and search title, artist, album, album artist, genre or filename. Album artist separates same-named albums and groups compilations. Disc and track numbers determine album order, with the path as a stable fallback. Select an album for **Play album** (replace queue and start) or **Queue album** (append and keep playback). Unavailable tracks are skipped with a notice; an entirely unavailable album keeps the current queue.
+
+In **Queue and saved playlists**, **Import playlist** previews M3U/M3U8 and PLS files, preserving order, Unicode and intentional duplicates. Resolved, missing and unsupported counts are shown. Choose or type an old folder prefix and a new location, preview verified paths, then apply repairs to the draft. **Locate file** lets you choose among ambiguous copies. Known library fingerprints must match; unknown entries are checked for a supported existing file. Nothing moves or deletes media. Cancel discards the entire draft. Saving requires a name and explicit replacement permission for a collision, keeps missing entries for later repair, and leaves playback intact. Saved playlists have explicit **Play**, **Queue**, and **Repair** actions. Existing Open/ADD behavior and M3U export remain available.
+
+The Classic face is unchanged. The owner authorized merging to main and preparing v0.5.0 on 2026-12-08. Packages are prepared locally; publication and remaining manual acceptance are pending. See [release preparation](docs/v0.5.0-release.md) and [candidate evidence](docs/v0.5.0-candidate.md) for verification and outstanding Windows/library acceptance.
+
+## v0.4.2 reliability changes carried forward
 
 Arabic library search, track search and tag fields open a small native Windows text editor when activated; English fields switch to it when Arabic is entered. Windows joins letters while editing and handles mixed-script carets, selection and paste. Apply returns a draft to the existing view; Cancel leaves that draft unchanged. Tags still require Preview and Save to file. The Classic face remains the v0.4.1 baseline.
 
@@ -75,7 +86,7 @@ Use --offline after dependencies are cached. The setup EXE opens a step-by-step 
 
 packaging/check.ps1 tests the payload in target/install-check without changing the real Start menu or registry. A separate clean Windows machine must verify setup launch, real registration, uninstall, Windows policy/signing prompts, codec availability, system playback controls, actual tray clicks, device removal and Narrator. Do not treat the isolated payload check as a completed clean-machine acceptance test.
 
-GitHub Actions runs Windows builds, regression tests and packaging. A version tag matching Cargo.toml prepares an unpublished draft release with the text in RELEASE_NOTES.md. v0.4.1 is published at commit b4d2c82 (the publication record supersedes older handoffs). v0.4.2 is a local reliability candidate; P0 acceptance and the owner’s release decision remain open. See VERIFICATION.md and roadmap-delivery.txt for actual results and commits.
+GitHub Actions runs Windows builds, regression tests and packaging. A version tag matching Cargo.toml prepares an unpublished draft release with the text in RELEASE_NOTES.md. v0.4.1 is published at commit b4d2c82 (the publication record supersedes older handoffs). v0.5.0 includes the v0.4.2 reliability fixes and is prepared locally under the owner's merge instruction. Manual acceptance and public publication remain pending. See [release preparation](docs/v0.5.0-release.md) for the current package record.
 
 Diagnostic modes (never change user settings):
 

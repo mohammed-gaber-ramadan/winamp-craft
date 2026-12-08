@@ -51,12 +51,15 @@ foreach ($line in $lines) {
 if ($expected.Count -ne 0) { throw 'Checksum manifest is missing a package' }
 $portableCheck = Join-Path $testRoot ('portable-' + [Guid]::NewGuid().ToString('N'))
 Expand-Archive -LiteralPath (Join-Path $root "dist/Winamp-Craft-$version-Portable.zip") -DestinationPath $portableCheck
-foreach ($name in @('Winamp Craft.exe','portable.txt','LICENSE.txt')) {
+foreach ($name in @('Winamp Craft.exe','portable.txt','LICENSE.txt','RELEASE_NOTES.md')) {
     if (!(Test-Path -LiteralPath (Join-Path $portableCheck $name))) { throw "Portable ZIP missing $name" }
 }
 if (Test-Path -LiteralPath (Join-Path $portableCheck 'settings.json')) { throw 'Portable ZIP includes user settings' }
 if ((Get-FileHash -LiteralPath (Join-Path $portableCheck 'Winamp Craft.exe')).Hash -ne (Get-FileHash -LiteralPath (Join-Path $payload 'Winamp Craft.exe')).Hash) { throw 'Portable and installer executables differ' }
 if ((Get-Content -LiteralPath (Join-Path $portableCheck 'LICENSE.txt') -Raw) -ne (Get-Content -LiteralPath (Join-Path $root 'LICENSE') -Raw)) { throw 'Portable license mismatch' }
+foreach ($notesFolder in @($testRoot, $portableCheck)) {
+    if ((Get-FileHash -LiteralPath (Join-Path $notesFolder 'RELEASE_NOTES.md')).Hash -ne (Get-FileHash -LiteralPath (Join-Path $root 'RELEASE_NOTES.md')).Hash) { throw 'Distributed release notes mismatch' }
+}
 $registry = 'Registry writes not run (use -WithRegistry).'
 if ($WithRegistry) {
     # Register into a throwaway key under the current user, check it, then unregister.
@@ -81,5 +84,6 @@ if ($WithRegistry) {
 & (Join-Path $testRoot 'uninstall.ps1') -Destination $testRoot -Isolated
 if (Test-Path -LiteralPath (Join-Path $testRoot 'Winamp Craft.exe')) { throw 'Uninstall left player executable' }
 if (Test-Path -LiteralPath (Join-Path $testRoot 'LICENSE.txt')) { throw 'Uninstall left project license' }
+if (Test-Path -LiteralPath (Join-Path $testRoot 'RELEASE_NOTES.md')) { throw 'Uninstall left release notes' }
 if ((Get-Content -LiteralPath $settings -Raw) -ne $sentinel) { throw 'Uninstall changed settings' }
 "PASS: isolated per-user payload install, upgrade preserves settings, uninstall removes program and preserves data. Open with registration planned for $(($AudioExtensions + $PlaylistExtensions).Count) audio and playlist types. $registry Package checksums and portable contents verified. Clean-machine setup remains manual." | Set-Content -LiteralPath (Join-Path $root 'dist\install-check.txt')

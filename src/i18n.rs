@@ -232,7 +232,7 @@ mod tests {
     }
     #[test]
     fn every_marked_interface_string_is_translated() {
-        let sources = [include_str!("main.rs"), include_str!("features.rs"), include_str!("tray.rs"), include_str!("taskbar.rs")];
+        let sources = [include_str!("main.rs"), include_str!("features.rs"), include_str!("tray.rs"), include_str!("taskbar.rs"), include_str!("collection_ui.rs")];
         let mut missing = Vec::new();
         for source in sources {
             for (i, _) in source.match_indices("(\"") {
