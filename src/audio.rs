@@ -223,13 +223,36 @@ mod tests {
     use super::*;
     fn wait_for(mut condition:impl FnMut()->bool){let until=std::time::Instant::now()+Duration::from_secs(6);while !condition(){assert!(std::time::Instant::now()<until,"output recovery deadline");thread::sleep(Duration::from_millis(20));}}
     #[test] fn output_recovers_after_startup_and_runtime_open_failures(){
-        use std::sync::atomic::{AtomicBool,Ordering};
-        let unavailable=Arc::new(AtomicBool::new(true));let flag=unavailable.clone();
-        let audio=Audio::with_output(move|device,id,format|if flag.load(Ordering::SeqCst){*device=0;2}else{unsafe{waveOutOpen(device,id,format,0,0,0)}});
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let unavailable = Arc::new(AtomicBool::new(true));
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let flag = unavailable.clone();
+        let open_attempts = attempts.clone();
+        let audio = Audio::with_output(move |device, id, format| {
+            open_attempts.fetch_add(1, Ordering::SeqCst);
+            if flag.load(Ordering::SeqCst) {
+                *device = 0;
+                2
+            } else {
+                unsafe { waveOutOpen(device, id, format, 0, 0, 0) }
+            }
+        });
         audio.shared.lock().unwrap().volume=0.;
         wait_for(||audio.state().error.is_some());
         audio.send(Command::Restore(None,0,4.,false));
-        thread::sleep(Duration::from_millis(150));
+        wait_for(|| {
+            let state = audio.state();
+            attempts.load(Ordering::SeqCst) >= 2
+                && (state.position - 4.).abs() < 0.05
+                && state.error.as_deref().is_some_and(|error| error.contains("No audio output"))
+        });
+        let state = audio.state();
+        assert!(!state.playing);
+        assert!((state.position - 4.).abs() < 0.05);
+        if outputs().is_empty() {
+            println!("SKIP: audio recovery after reconnect requires a Windows audio output");
+            return;
+        }
         unavailable.store(false,Ordering::SeqCst);
         wait_for(||audio.state().notice.is_some());
         assert!(!audio.state().playing);assert!((audio.state().position-4.).abs()<0.05);
