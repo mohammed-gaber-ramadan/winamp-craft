@@ -10,6 +10,7 @@ if (!(Test-Path -LiteralPath $exe)) { throw "Build the $Configuration player fir
 foreach ($folder in @($payload,$portable)) {
     Copy-Item -LiteralPath $exe -Destination (Join-Path $folder 'Winamp Craft.exe') -Force
     Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination (Join-Path $folder 'README.txt') -Force
+    Copy-Item -LiteralPath (Join-Path $root 'RELEASE_NOTES.md') -Destination $folder -Force
     foreach ($name in @('KARAOKE.md','karaoke-setup.ps1')) { Copy-Item -LiteralPath (Join-Path $root $name) -Destination $folder -Force }
     Copy-Item -LiteralPath (Join-Path $root 'THIRD_PARTY_NOTICES.txt') -Destination $folder -Force
     Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $folder 'LICENSE.txt') -Force
@@ -30,7 +31,7 @@ foreach ($package in $packages) {
 [IO.File]::WriteAllText($licenseFile, $licenses.ToString())
 foreach ($folder in @($payload,$portable)) { Copy-Item -LiteralPath $licenseFile -Destination $folder -Force }
 $zip = Join-Path $dist "Winamp-Craft-$version-Portable.zip"
-Compress-Archive -LiteralPath (Join-Path $portable 'Winamp Craft.exe'),(Join-Path $portable 'portable.txt'),(Join-Path $portable 'README.txt'),(Join-Path $portable 'THIRD_PARTY_NOTICES.txt'),(Join-Path $portable 'THIRD_PARTY_LICENSES.txt'),(Join-Path $portable 'KARAOKE.md'),(Join-Path $portable 'karaoke-setup.ps1'),(Join-Path $portable 'LICENSE.txt') -DestinationPath $zip -Force
+Compress-Archive -LiteralPath (Join-Path $portable 'Winamp Craft.exe'),(Join-Path $portable 'portable.txt'),(Join-Path $portable 'README.txt'),(Join-Path $portable 'RELEASE_NOTES.md'),(Join-Path $portable 'THIRD_PARTY_NOTICES.txt'),(Join-Path $portable 'THIRD_PARTY_LICENSES.txt'),(Join-Path $portable 'KARAOKE.md'),(Join-Path $portable 'karaoke-setup.ps1'),(Join-Path $portable 'LICENSE.txt') -DestinationPath $zip -Force
 $setup = Join-Path $dist "Winamp-Craft-$version-Setup.exe"
 $sed = @"
 [Version]
@@ -69,6 +70,7 @@ FILE9="LICENSE.txt"
 FILE10="setup-wizard.ps1"
 FILE11="winamp-craft.ico"
 FILE12="version.txt"
+FILE13="RELEASE_NOTES.md"
 [SourceFiles]
 SourceFiles0=.\
 [SourceFiles0]
@@ -85,6 +87,7 @@ SourceFiles0=.\
 %FILE10%=
 %FILE11%=
 %FILE12%=
+%FILE13%=
 "@
 $sedPath = Join-Path $payload 'setup.sed'
 Set-Content -LiteralPath $sedPath -Value $sed -Encoding ASCII

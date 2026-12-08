@@ -1,35 +1,31 @@
-# Winamp Craft v0.4.1
+# Winamp Craft v0.5.0
 
-A fix release for 0.4.0.
+Prepared 2026-12-08. This release combines the library and playlist update with the reliability fixes developed after v0.4.1.
 
-- **Step-by-step installer.** Setup is now a normal Windows wizard: Welcome, Options, Karaoke, Installing and Finished, with Back, Next and Cancel. If Winamp Craft is already installed, it offers to update it and saves a copy of your settings first. It closes a running player for you.
-- **Installer options.** Start menu entry, desktop shortcut, and "Open with Winamp Craft" for music files. You can also start the player when setup finishes.
-- **Karaoke choice in setup.** Choose not now, the processor (CPU, about 0.5–0.7 GB) or NVIDIA graphics (GPU, about 3 GB, only offered when a card is found). Karaoke parts already on the PC are found and kept, so nothing is downloaded twice. Download progress is shown and can be cancelled.
-- **Karaoke in the player.** The Karaoke window now shows a clear "Karaoke components" box. It says whether the parts are installed, lets you use ones already on the PC, or offers the CPU or GPU download. A graphics-card set-up is now also used for processor mode instead of asking to download again.
-- **Program icon.** The gold lightning icon is built into the program, so Start, the taskbar, File Explorer and Apps & features show it.
-- **Crash fixed.** The player could stop with "Winamp Craft.exe has stopped working" when the taskbar preview refreshed during startup. Windows callbacks can no longer stop the program.
-- **Settings protection.** Test runs never save settings. The player keeps the last 10 copies of your settings, and *Restore earlier settings…* in the menu brings one back.
+## Library and playlists
 
-# Winamp Craft v0.4.0
+- Browse music by artist, album, genre or folder, with cached search and virtualized lists.
+- Play or queue a complete album in disc and track order, using album-artist metadata to keep collections together.
+- Keep the library up to date through local-folder notifications and incremental scans that reuse unchanged metadata. Unavailable folders remain indexed; network folders use manual refresh.
+- Import Unicode M3U/M3U8 and numbered PLS playlists with missing/unsupported entry previews, duplicate preservation and explicit replacement of existing playlists.
+- Repair missing playlist files through folder-prefix replacement or individual matching; play, queue or repair saved playlists.
+- Store the library in a separate versioned journal with guarded migration, an original-settings backup, interrupted-write recovery, durable moved-file aliases and index rebuilding.
 
-Winamp Craft 0.4 fits in better with Windows. It adds a mini player, a sleep timer, offline lyrics, an Arabic interface, a tag editor and one-file backups.
+## Reliability fixes
 
-## Highlights
+- Keep the audio worker available when no output opens at startup and retry output recovery. Missing selected outputs fall back visibly to Windows default; a complete outage retains the track and queue.
+- Edit Arabic and mixed-script searches and tag drafts through native Windows dialogs with joined text. Cancel preserves drafts; tag files change only after Preview and Save.
+- Prevent track search from repeatedly taking focus, and allow Escape to dismiss it while its field has focus.
+- Retain the Classic layout, shortcuts, immediate Open/ADD behavior and M3U export.
 
-- **Open with Winamp Craft.** The installer adds Winamp Craft to File Explorer's *Open with* list and right-click menu for MP3, WAV, FLAC, M4A, AAC, WMA, AIFF, OGG, M3U, M3U8 and PLS files, and to Settings > Default apps. It never takes over a file type by itself. Files opened while the player is running go to that player. Several files opened together become one playlist.
-- **Taskbar controls.** Hover over the taskbar button to see the cover, title, artist and Previous, Play/Pause and Next buttons.
-- **Media keys and sound devices.** The Windows media flyout and keyboard media keys control playback and show the cover. When the output is set to *Windows default*, playback follows you as you switch between speakers and headphones.
-- **Mini player.** A compact window with the title, playback buttons, seek and volume. It stays above other windows if you want. Open it with Ctrl+M, the new title-bar button or the tray menu.
-- **Sleep timer.** Stops playback after 15–180 minutes, or when the current song ends. It can fade out gently first.
-- **Offline lyrics.** Shows a matching .lrc file or lyrics stored inside the song (MP3 and FLAC, plus whatever Windows reads from other formats). With timestamps, the current line is highlighted and you can click a line to jump there. Arabic lyrics read right to left.
-- **Arabic and English interface.** A language switch in the menu translates menus, dialogs, settings and messages. In Arabic, windows read right to left. Arabic Windows starts in Arabic.
-- **Music tag editor.** Edit the title, artist, album, track number and cover art. You see a preview before anything is saved. MP3 and FLAC support everything; M4A and WMA support the text fields only. The audio is copied unchanged and checked before the original file is replaced.
-- **Settings and playlist backup.** Save playlists, the play queue, radio favorites, custom EQ presets, themes and preferences to one `.wcbackup` file. Restore it on another PC by merging or replacing.
+## Packages and upgrade
 
-## Windows downloads
+Use Winamp-Craft-0.5.0-Setup.exe for the installed player or extract Winamp-Craft-0.5.0-Portable.zip for a separate portable profile. SHA256SUMS.txt identifies both packages. Both include these notes and license information. Back up settings and playlists before upgrading; library migration also preserves the original settings file.
 
-- Portable ZIP: unpack and run.
-- Per-user Windows installer.
-- SHA256SUMS.txt to check the downloads.
+## Verification and known limitations
 
-The packages are unsigned. See `docs/v0.4-feature-report.md` for what was tested and what still needs a person at the keyboard.
+The local release build and 56 automated tests passed; one pre-existing network fixture remains ignored. A synthetic 50,000-entry native search probe measured about 32 ms at the 95th percentile; this is not physical 50,000-file acceptance. Detailed evidence and remaining checks are in docs/v0.5.0-candidate.md and docs/v0.4.2-candidate.md.
+
+Manual acceptance remains open for real installed-profile upgrades, removable drives and outputs, full playlist import/save/restart workflows, physical Arabic keyboard/IME editing, Windows media keys and tray interactions, actual DPI/monitor changes and Narrator. On Windows runners without an audio endpoint, the recovery test verifies retries and position retention during the outage. Playback after reconnect requires an audio endpoint. Taskbar and media-service diagnostics failed in the restricted session. Classic comparisons use the existing Craft baseline.
+
+Automatic network-share watching, multiple-playlist batch import, radio network acceptance and fresh real CPU/GPU Karaoke setup remain deferred.

@@ -61,6 +61,8 @@ Desktop.ini
 /dist/
 /artwork/
 /settings.before-roadmap.json
+/settings.before-v0.5.0.json
+/library-v1.jsonl
 
 /roadmap-delivery.txt
 # Optional local Karaoke dependencies (not bundled)

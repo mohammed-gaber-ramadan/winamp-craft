@@ -38,7 +38,16 @@ pub fn settings_backups() -> PathBuf { settings_path().parent().map(Path::to_pat
 /// Keep a dated copy of the saved settings each time the player starts (the newest 10).
 pub fn keep_settings_copy() {
     let source = settings_path();
-    let Ok(bytes) = std::fs::read(&source) else { return };
+    let Ok(mut bytes) = std::fs::read(&source) else { return };
+    // Snapshot the separate index so Restore earlier settings can restore the whole collection.
+    if let Ok(mut value)=serde_json::from_slice::<serde_json::Value>(&bytes){
+        if value.get("library").is_none(){
+            if let Ok(entries)=crate::collection::load(&crate::collection::index_path(&source)){
+                value["library"]=serde_json::to_value(entries).unwrap_or_default();
+                if let Ok(snapshot)=serde_json::to_vec_pretty(&value){bytes=snapshot;}
+            }
+        }
+    }
     let dir = settings_backups();
     if std::fs::create_dir_all(&dir).is_err() { return; }
     let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
@@ -57,12 +66,14 @@ impl Player {
     pub(crate) fn restore_earlier_settings(&mut self, ctx: &egui::Context) {
         let dir = settings_backups();
         let _ = std::fs::create_dir_all(&dir);
+        if self.scan.is_some(){self.tell("Wait for the library scan to finish before restoring settings.");return;}
         let Some(path) = rfd::FileDialog::new().set_title(t("Restore earlier settings")).set_directory(&dir).add_filter(t("Winamp Craft settings"), &["json"]).pick_file() else { return };
         match std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Settings>(&b).ok()) {
             Some(settings) => {
                 keep_settings_copy();
                 self.audio.send(Command::Unload); self.loaded = false; self.current = None; self.selected = Some(0); self.scroll = 0;
                 self.settings = settings;
+                self.reset_collection();
                 self.apply_settings(ctx);
                 self.save_settings();
                 self.tell("EARLIER SETTINGS RESTORED");
@@ -286,8 +297,8 @@ impl Player {
             ui.add_enabled_ui(!busy, |ui| {
                 // Label then box; in Arabic the row runs right to left, label on the right.
                 for (label, value, width) in [("Title", &mut ed.fields.title, 280.), ("Artist", &mut ed.fields.artist, 280.), ("Album", &mut ed.fields.album, 280.), ("Track number", &mut ed.track_text, 60.)] {
-                    i18n::row(ui, |ui| { ui.add_sized([96., 20.], egui::Label::new(t(label))); ui.add(egui::TextEdit::singleline(value).desired_width(width)); });
-                    // Text boxes can't join Arabic letters while typing; show how it will read.
+                    i18n::row(ui, |ui| { ui.add_sized([96., 20.], egui::Label::new(t(label))); native_edit::singleline(ui, label, label, value, width); });
+                    // The native editor joins letters while editing; this line also previews the draft.
                     if text::needs_shaping(value) { i18n::row(ui, |ui| { ui.add_space(104.); text::label(ui, value.as_str()); }); }
                 }
                 ui.separator();
@@ -433,6 +444,7 @@ impl Player {
             });
         }));
         if apply {
+            if self.scan.is_some(){self.tell("Wait for the library scan to finish before restoring settings.");self.restore=Some(restore);return;}
             self.sync_sleep_preferences();
             let result = serde_json::to_value(&self.settings).map_err(|e| e.to_string()).and_then(|mut value| {
                 backup::apply(&mut value, &restore.backup, restore.replace, restore.preferences);
@@ -441,7 +453,9 @@ impl Player {
             match result {
                 Ok(settings) => {
                     if restore.replace { self.audio.send(Command::Unload); self.loaded = false; self.current = None; self.selected = Some(0); self.scroll = 0; }
-                    self.settings = settings;
+                    let library=std::mem::take(&mut self.settings.library);
+                    self.settings = settings;self.settings.library=library;
+                    self.reset_collection();
                     self.apply_settings(ctx);
                     self.save_settings();
                     self.tell("BACKUP RESTORED");

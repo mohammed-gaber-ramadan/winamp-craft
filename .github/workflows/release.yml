@@ -15,6 +15,7 @@ jobs:
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
           if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag must match Cargo.toml version $version" }
+          "RELEASE_VERSION=$version" >> $env:GITHUB_ENV
       - run: cargo test --locked
       - run: cargo build --release --locked
       - shell: pwsh
@@ -25,12 +26,12 @@ jobs:
         with:
           name: release-candidate
           path: |
-            dist/*.zip
-            dist/*Setup.exe
+            dist/Winamp-Craft-${{ env.RELEASE_VERSION }}-Portable.zip
+            dist/Winamp-Craft-${{ env.RELEASE_VERSION }}-Setup.exe
             dist/SHA256SUMS.txt
       - name: Prepare unpublished draft release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          gh release create $env:GITHUB_REF_NAME --draft --title "Winamp Craft $env:GITHUB_REF_NAME" --notes-file RELEASE_NOTES.md dist/*.zip dist/*Setup.exe dist/SHA256SUMS.txt
+          gh release create $env:GITHUB_REF_NAME --draft --title "Winamp Craft $env:GITHUB_REF_NAME" --notes-file RELEASE_NOTES.md "dist/Winamp-Craft-$env:RELEASE_VERSION-Portable.zip" "dist/Winamp-Craft-$env:RELEASE_VERSION-Setup.exe" dist/SHA256SUMS.txt

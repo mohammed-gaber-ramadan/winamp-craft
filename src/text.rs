@@ -3,6 +3,8 @@ use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Response, Sense, V
 use std::collections::VecDeque;
 use windows::{core::w, Win32::{Foundation::{COLORREF, RECT}, Graphics::Gdi::*}};
 
+/// Focus a newly opened field once, so Tab and pointer focus can leave it.
+pub fn focus_once(response:&Response,pending:&mut bool){if *pending{response.request_focus();*pending=false;}}
 pub fn needs_shaping(text: &str) -> bool {
     // Only logical-order Hebrew/Arabic needs the Windows shaper. Presentation forms come from
     // the interface translator, already joined and in visual order, and draw as they are.
@@ -138,6 +140,22 @@ fn control(ui: &mut egui::Ui, text: &str, selected: Option<bool>, button: bool, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dialog_initial_focus_does_not_trap_tab_navigation() {
+        let ctx=egui::Context::default();let mut query=String::new();let mut pending=true;
+        let edit=egui::Id::new("focus-regression");let next=egui::Id::new("next-control");
+        for frame in 0..3 {
+            let _=ctx.run(egui::RawInput::default(),|ctx|{
+                egui::CentralPanel::default().show(ctx,|ui|{
+                    let r=ui.add(egui::TextEdit::singleline(&mut query).id(edit));
+                    focus_once(&r,&mut pending);
+                    let r=ui.interact(egui::Rect::from_min_size(egui::pos2(20.,100.),egui::vec2(100.,30.)),next,egui::Sense::click());
+                    if frame==1 { r.request_focus(); }
+                });
+            });
+        }
+        assert_eq!(ctx.memory(|m|m.focused()),Some(next));
+    }
     #[test]
     fn unicode_direction_and_native_shaping() {
         assert!(!needs_shaping("Amr Diab Mix 2025"));

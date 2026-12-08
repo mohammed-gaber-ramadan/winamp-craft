@@ -14,9 +14,12 @@ pub enum Command { Karaoke(Option<crate::karaoke::Stems>), Load(Option<PathBuf>,
 pub struct Audio { pub shared: Arc<Mutex<State>>, tx: mpsc::Sender<Command> }
 impl Audio {
     pub fn new()->Self {
+        Self::with_output(|device,id,format|unsafe{waveOutOpen(device,id,format,0,0,0)})
+    }
+    fn with_output(open:impl FnMut(&mut usize,u32,&WaveFormat)->u32+Send+'static)->Self {
         let shared=Arc::new(Mutex::new(State::default()));
         let (tx,rx)=mpsc::channel(); let state=shared.clone();
-        thread::spawn(move||worker(rx,state));
+        thread::spawn(move||worker(rx,state,open));
         Self { shared,tx }
     }
     pub fn send(&self, command: Command) { let _=self.tx.send(command); }
@@ -90,9 +93,9 @@ pub fn default_output()->Option<(String,String)>{unsafe{
  Some((id,name))
 }}
 fn output_id(name:&str)->u32{outputs().iter().position(|n|n==name).map(|i|i as u32).unwrap_or(u32::MAX)}
-unsafe fn reopen(device:&mut usize,blocks:&mut[Block],format:&WaveFormat,id:u32)->bool{
+unsafe fn reopen(device:&mut usize,blocks:&mut[Block],format:&WaveFormat,id:u32,open:&mut impl FnMut(&mut usize,u32,&WaveFormat)->u32)->bool{
  let size=std::mem::size_of::<Header>()as u32;waveOutReset(*device);for b in blocks.iter_mut(){waveOutUnprepareHeader(*device,&mut*b.header,size);b.queued=false;}waveOutClose(*device);*device=0;
- if waveOutOpen(device,id,format,0,0,0)!=0{return false;}for b in blocks{b.header.flags=0;waveOutPrepareHeader(*device,&mut*b.header,size);}true
+ if open(device,id,format)!=0{*device=0;return false;}for b in blocks{b.header.flags=0;waveOutPrepareHeader(*device,&mut*b.header,size);}true
 }
 struct Block { header:Box<Header>, data:Vec<i16>, queued:bool, end:usize,serial:u64 }
 fn spectrum(samples:&[f32])->[f32;19] {
@@ -106,23 +109,23 @@ fn spectrum(samples:&[f32])->[f32;19] {
         *bin=((m.max(0.0001).log10()+3.5)/3.5).clamp(0.,1.);
     } bins
 }
-fn worker(rx:mpsc::Receiver<Command>, shared:Arc<Mutex<State>>) {
+fn worker(rx:mpsc::Receiver<Command>, shared:Arc<Mutex<State>>,mut open:impl FnMut(&mut usize,u32,&WaveFormat)->u32) {
     unsafe {
         let _=CoInitializeEx(None,COINIT_MULTITHREADED);
         if let Err(e)=MFStartup(MF_VERSION,MFSTARTUP_FULL) { shared.lock().unwrap().error=Some(format!("Audio initialization: {e}")); return; }
         let format=WaveFormat{tag:1,channels:2,rate:44100,byte_rate:176400,align:4,bits:16,extra:0};
-        let mut device=0; let code=waveOutOpen(&mut device,u32::MAX,&format,0,0,0);
-        if code!=0 { shared.lock().unwrap().error=Some(format!("Cannot open the audio output (code {code}). Check your Windows sound device.")); let _=MFShutdown(); CoUninitialize(); return; }
+        let mut device=0; let code=open(&mut device,u32::MAX,&format);
+        if code!=0 { device=0; shared.lock().unwrap().error=Some(format!("Cannot open the audio output (code {code}). Connect speakers or headphones; Winamp Craft will retry.")); }
         let size=std::mem::size_of::<Header>() as u32;
         let mut blocks:Vec<Block>=(0..3).map(|_|{
             let mut data=vec![0i16;2048];
             let mut header=Box::new(Header{data:data.as_mut_ptr() as *mut u8,length:4096,recorded:0,user:0,flags:0,loops:0,next:std::ptr::null_mut(),reserved:0});
-            waveOutPrepareHeader(device,&mut *header,size);
+            if device!=0 { waveOutPrepareHeader(device,&mut *header,size); }
             Block{header,data,queued:false,end:0,serial:0}
         }).collect();
 
         let mut stems:Option<crate::karaoke::Stems>=None;let mut source:Option<crate::mixer::Mixer>=None;let mut location=None;let mut demo_index=0;
-        let mut filters=[Filter::default();10];let mut was_playing=false;let mut output=String::new();let mut serial=0u64;let mut gain=1.;let mut crossfade=0.;let mut device_check=std::time::Instant::now();let mut known_outputs=outputs();let mut known_default=default_output();let mut recover=false;
+        let mut filters=[Filter::default();10];let mut was_playing=false;let mut output=String::new();let mut serial=0u64;let mut gain=1.;let mut crossfade=0.;let mut device_check=std::time::Instant::now();let mut known_outputs=outputs();let mut known_default=default_output();let mut recover=device==0;
         'outer:loop {
             let mut commands:Vec<_>=rx.try_iter().collect();
             if let Some(last)=commands.iter().rposition(|c|matches!(c,Command::Seek(_))){commands=commands.into_iter().enumerate().filter(|(i,c)|!matches!(c,Command::Seek(_))||*i==last).map(|(_,c)|c).collect();}
@@ -156,7 +159,7 @@ fn worker(rx:mpsc::Receiver<Command>, shared:Arc<Mutex<State>>) {
                     },
                     Command::Prepare(next)=>{if let Some(src)=source.as_mut(){src.prepare(next);}},
                     Command::Quality(g,c)=>{gain=g;crossfade=c;if let Some(src)=source.as_mut(){src.gain=g;src.crossfade=c;}},
-                    Command::Output(name)=>{let position=shared.lock().unwrap().position;output=name;if !reopen(&mut device,&mut blocks,&format,output_id(&output)){output.clear();let _=reopen(&mut device,&mut blocks,&format,u32::MAX);shared.lock().unwrap().error=Some("Selected output unavailable; using the Windows default output.".into());}if source.is_some(){source.take();source=Some(if let Some(stems)=&stems{crate::mixer::Mixer::stems(stems,position)}else{crate::mixer::Mixer::new(location.clone(),demo_index,position)});}was_playing=false;},
+                    Command::Output(name)=>{let position=shared.lock().unwrap().position;output=name;let selected_missing=!output.is_empty()&&!outputs().contains(&output);if selected_missing||!reopen(&mut device,&mut blocks,&format,output_id(&output),&mut open){output.clear();recover=!reopen(&mut device,&mut blocks,&format,u32::MAX,&mut open);let mut s=shared.lock().unwrap();s.error=Some(if recover{"No audio output is available. Connect speakers or headphones; Winamp Craft will retry."}else{"Selected output unavailable; using the Windows default output."}.into());if recover{s.playing=false;}}else{recover=false;}if source.is_some(){source.take();source=Some(if let Some(stems)=&stems{crate::mixer::Mixer::stems(stems,position)}else{crate::mixer::Mixer::new(location.clone(),demo_index,position)});}was_playing=false;},
                     Command::Pause=>{if source.is_some(){let mut s=shared.lock().unwrap();s.playing=!s.playing;s.finished=false;}}
                     Command::Stop|Command::Seek(_)=>{
                         let pos=if let Command::Seek(pos)=cmd{pos.max(0.)}else{0.};
@@ -183,14 +186,14 @@ fn worker(rx:mpsc::Receiver<Command>, shared:Arc<Mutex<State>>) {
                 // (headphones plugged in, speakers chosen in the Windows sound flyout).
                 let default_moved=output.is_empty()&&now_default.as_ref().map(|d|&d.0)!=known_default.as_ref().map(|d|&d.0);
                 let changed=output.is_empty()&&(now_outputs!=known_outputs||default_moved);let removed=!output.is_empty()&&!now_outputs.contains(&output);known_outputs=now_outputs;known_default=now_default.clone();
-                if recover||changed||removed{let was_error=recover||removed;recover=false;output.clear();let position=shared.lock().unwrap().position;let ok=reopen(&mut device,&mut blocks,&format,u32::MAX);if source.is_some(){source.take();source=Some(if let Some(stems)=&stems{crate::mixer::Mixer::stems(stems,position)}else{crate::mixer::Mixer::new(location.clone(),demo_index,position)});}let mut state=shared.lock().unwrap();
+                if recover||changed||removed{let was_error=recover||removed;output.clear();let position=shared.lock().unwrap().position;let ok=reopen(&mut device,&mut blocks,&format,u32::MAX,&mut open);recover=!ok;if ok&&source.is_some(){source.take();source=Some(if let Some(stems)=&stems{crate::mixer::Mixer::stems(stems,position)}else{crate::mixer::Mixer::new(location.clone(),demo_index,position)});}let mut state=shared.lock().unwrap();
                     if !ok{state.error=Some("No audio output is available. Connect speakers or headphones and select an output.".into());state.playing=false;}
-                    else if was_error{state.error=Some("Audio device removed. Switched to the Windows default output.".into());}
+                    else if was_error{state.error=None;state.notice=Some(if removed{"Selected output removed. Switched to the Windows default output."}else{"Audio output restored. Press Play to resume."}.into());}
                     else{state.notice=Some(format!("Sound output: {}",now_default.map(|d|d.1).filter(|n|!n.is_empty()).unwrap_or_else(||"Windows default".into())));}
                     was_playing=false;}}
             let state=shared.lock().unwrap().clone();
             if state.playing!=was_playing{if state.playing{waveOutRestart(device);}else{waveOutPause(device);}was_playing=state.playing;}
-            if state.playing{
+            if state.playing && device!=0 {
                 for(i,f)in filters.iter_mut().enumerate(){f.configure(FREQS[i],if state.enabled{state.bands[i]}else{0.},44100.);}
                 for block in &mut blocks{
                     let done=std::ptr::read_volatile(&block.header.flags)&1!=0;
@@ -218,6 +221,54 @@ fn worker(rx:mpsc::Receiver<Command>, shared:Arc<Mutex<State>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn wait_for(mut condition:impl FnMut()->bool){let until=std::time::Instant::now()+Duration::from_secs(6);while !condition(){assert!(std::time::Instant::now()<until,"output recovery deadline");thread::sleep(Duration::from_millis(20));}}
+    #[test] fn output_recovers_after_startup_and_runtime_open_failures(){
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let unavailable = Arc::new(AtomicBool::new(true));
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let flag = unavailable.clone();
+        let open_attempts = attempts.clone();
+        let audio = Audio::with_output(move |device, id, format| {
+            open_attempts.fetch_add(1, Ordering::SeqCst);
+            if flag.load(Ordering::SeqCst) {
+                *device = 0;
+                2
+            } else {
+                unsafe { waveOutOpen(device, id, format, 0, 0, 0) }
+            }
+        });
+        audio.shared.lock().unwrap().volume=0.;
+        wait_for(||audio.state().error.is_some());
+        audio.send(Command::Restore(None,0,4.,false));
+        wait_for(|| {
+            let state = audio.state();
+            attempts.load(Ordering::SeqCst) >= 2
+                && (state.position - 4.).abs() < 0.05
+                && state.error.as_deref().is_some_and(|error| error.contains("No audio output"))
+        });
+        let state = audio.state();
+        assert!(!state.playing);
+        assert!((state.position - 4.).abs() < 0.05);
+        if outputs().is_empty() {
+            println!("SKIP: audio recovery after reconnect requires a Windows audio output");
+            return;
+        }
+        unavailable.store(false,Ordering::SeqCst);
+        wait_for(||audio.state().notice.is_some());
+        assert!(!audio.state().playing);assert!((audio.state().position-4.).abs()<0.05);
+        audio.send(Command::Pause);wait_for(||audio.state().position>4.2);
+        unavailable.store(true,Ordering::SeqCst);audio.send(Command::Output(String::new()));
+        wait_for(||audio.state().error.as_deref().is_some_and(|e|e.contains("No audio output")));
+        assert!(!audio.state().playing);let mark=audio.state().position;
+        audio.shared.lock().unwrap().notice=None;
+        unavailable.store(false,Ordering::SeqCst);
+        wait_for(||audio.state().notice.is_some());
+        assert!((audio.state().position-mark).abs()<0.05);
+        audio.send(Command::Pause);wait_for(||audio.state().position>mark+0.2);
+        audio.send(Command::Output("Winamp Craft deliberately missing output".into()));
+        wait_for(||audio.state().error.as_deref().is_some_and(|e|e.contains("Selected output unavailable")));
+        assert!(audio.state().playing);
+    }
     #[test] fn flat_filter_preserves_signal(){for freq in FREQS{let mut f=Filter::default();f.configure(freq,0.,44100.);for i in 0..500{let x=(i as f32*0.13).sin()*0.2;assert!((f.run(x,0)-x).abs()<0.00001);}}}
     #[test] fn boost_changes_sound(){let mut f=Filter::default();f.configure(1000.,6.,44100.);let mut sum=0.;for i in 0..4410{let x=(i as f32*std::f32::consts::TAU*1000./44100.).sin()*0.1;let y=f.run(x,0);if i>1000{sum+=y*y;}}assert!(sum>50. && sum<75.);}
     #[test] fn decoder_reads_generated_wav(){unsafe{let _=CoInitializeEx(None,COINIT_MULTITHREADED);MFStartup(MF_VERSION,MFSTARTUP_FULL).unwrap();}let path=std::env::current_dir().unwrap().join("test-tone.wav");let samples:Vec<i16>=(0..8820).map(|i|((i as f32*0.1).sin()*8000.)as i16).collect();let data_len=(samples.len()*2)as u32;let mut wav=Vec::new();wav.extend_from_slice(b"RIFF");wav.extend((36+data_len).to_le_bytes());wav.extend_from_slice(b"WAVEfmt ");wav.extend(16u32.to_le_bytes());wav.extend(1u16.to_le_bytes());wav.extend(2u16.to_le_bytes());wav.extend(44100u32.to_le_bytes());wav.extend(176400u32.to_le_bytes());wav.extend(4u16.to_le_bytes());wav.extend(16u16.to_le_bytes());wav.extend_from_slice(b"data");wav.extend(data_len.to_le_bytes());for s in samples{wav.extend(s.to_le_bytes());}std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(&path,wav).unwrap();let(decoded,rate,ch)=decode(&path).unwrap();assert_eq!(rate,44100);assert_eq!(ch,2);assert!(decoded.len()>=8800);assert!(decoded.iter().any(|s|s.abs()>0.2));unsafe{MFShutdown().unwrap();CoUninitialize();}}
