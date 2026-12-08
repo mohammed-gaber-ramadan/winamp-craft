@@ -1,4 +1,4 @@
-# Winamp Craft 0.4
+# Winamp Craft 0.4.2 candidate
 
 A native Windows player for local music, with original demo audio, vector artwork, themes and visualizers. This is independent software and is not affiliated with Winamp.
 
@@ -46,6 +46,14 @@ Internet radio accepts direct HTTP(S) audio URLs supported by Windows Media Foun
 
 Click **KARAOKE** above the song display or use **Karaoke vocal control** in the player menu. Prepare a local song in the background, then adjust **Vocals**, select **Instrumental**, or return to **Original** while preserving playback position and pause state. Preparation supports progress, cancellation, retry and a validated local cache; generated files can be cleared without touching music. An optional local Demucs runtime and model are required; CPU and automatic CUDA selection are implemented. No model or runtime is bundled. Read [KARAOKE.md](KARAOKE.md) for setup, download estimates, licensing and limitations, and [KARAOKE_VERIFICATION.md](KARAOKE_VERIFICATION.md) for actual tests and unverified model/listening quality.
 
+## v0.4.2 reliability candidate
+
+Arabic library search, track search and tag fields open a small native Windows text editor when activated; English fields switch to it when Arabic is entered. Windows joins letters while editing and handles mixed-script carets, selection and paste. Apply returns a draft to the existing view; Cancel leaves that draft unchanged. Tags still require Preview and Save to file. The Classic face remains the v0.4.1 baseline.
+
+Audio output failures at startup and while reopening now retry without terminating the worker. The track and queue remain available; after a complete output outage, playback can be resumed when an output returns. A missing named output produces a visible fallback message. Track search requests initial focus once, allowing Tab to leave the field.
+
+Run `--native-text-check <file.png>` to capture and verify the native editor without taking focus. `packaging/candidate-check.ps1` collects isolated runtime and rendering evidence. Its forced render densities do not substitute for actual Windows scaling or monitor tests. See [candidate acceptance](docs/v0.4.2-candidate.md) for the release gate.
+
 ## Settings and Windows behavior
 
 Portable mode uses a portable.txt marker and settings.json beside the executable. Installed mode uses %APPDATA%/Winamp Craft/settings.json. Existing executable-adjacent settings are read first. Development builds also migrate the original project settings. Before upgrading a legacy file, a settings.before-roadmap.json backup is made. Settings writes use a temporary file and rename; unknown fields are retained. An unreadable or invalid saved file is preserved and automatic saving is disabled with a visible explanation.
@@ -67,7 +75,7 @@ Use --offline after dependencies are cached. The setup EXE opens a step-by-step 
 
 packaging/check.ps1 tests the payload in target/install-check without changing the real Start menu or registry. A separate clean Windows machine must verify setup launch, real registration, uninstall, Windows policy/signing prompts, codec availability, system playback controls, actual tray clicks, device removal and Narrator. Do not treat the isolated payload check as a completed clean-machine acceptance test.
 
-GitHub Actions runs Windows builds, regression tests and packaging. A version tag matching Cargo.toml prepares an unpublished draft release with the text in RELEASE_NOTES.md. Versions 0.3.0 and 0.4.0 are tagged and v0.4.0 is published on GitHub; 0.4.1 is tagged locally as v0.4.1 and not yet pushed or published. See VERIFICATION.md and roadmap-delivery.txt for actual results and commits.
+GitHub Actions runs Windows builds, regression tests and packaging. A version tag matching Cargo.toml prepares an unpublished draft release with the text in RELEASE_NOTES.md. v0.4.1 is published at commit b4d2c82 (the publication record supersedes older handoffs). v0.4.2 is a local reliability candidate; P0 acceptance and the owner’s release decision remain open. See VERIFICATION.md and roadmap-delivery.txt for actual results and commits.
 
 Diagnostic modes (never change user settings):
 

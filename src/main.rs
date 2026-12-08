@@ -11,6 +11,7 @@ mod media;
 mod diagnostics;
 mod skin;
 mod text;
+mod native_edit;
 mod themes;
 mod presets;
 mod tray;
@@ -74,7 +75,7 @@ fn time(secs:f32)->String {let s=secs.max(0.) as u32;format!("{}:{:02}",s/60,s%6
 struct Player {
     karaoke:karaoke::Karaoke,karaoke_open:bool,karaoke_was_open:bool,karaoke_ui_check:Option<(u8,Instant,f32)>,setup:karaoke_setup::Setup,lyrics:lyrics::Lyrics,
     storage_error:Option<String>,audio:Audio,settings:Settings,current:Option<usize>,selected:Option<usize>,loaded:bool,
-    scroll:usize,menu:bool,presets:bool,help:bool,jump:bool,query:String,shade:bool,
+    scroll:usize,menu:bool,presets:bool,help:bool,jump:bool,jump_focus:bool,query:String,shade:bool,
     on_top:bool,remaining:bool,visualizer:u8,notice:String,notice_at:Instant,
     screenshot:Option<PathBuf>,frames:u32,screenshot_requested:bool,last_height:f32,last_scale:f32,
     last_spectrum:[f32;19],rng:u64,error_seen:String,
@@ -135,13 +136,18 @@ impl Player {
         if let Some(path)=settings.karaoke_model.as_ref().filter(|path|path.is_file()){karaoke.config.model=path.clone();}
         karaoke.config.cpu=settings.karaoke_cpu;
         if screenshot.is_some() && preview_args.iter().any(|a|a=="--gpu-preview") {karaoke.select_device(false);}
-        if screenshot.is_some() && preview_args.iter().any(|a|a=="--high-dpi-preview") {cc.egui_ctx.set_pixels_per_point(2.);}
+        if screenshot.is_some() {
+            if preview_args.iter().any(|a|a=="--high-dpi-preview") {cc.egui_ctx.set_pixels_per_point(2.);}
+            if let Some(i)=preview_args.iter().position(|a|a=="--preview-density"){if let Some(d)=preview_args.get(i+1).and_then(|s|s.parse::<f32>().ok()).filter(|d|d.is_finite()&&(1. ..=3.).contains(d)){cc.egui_ctx.set_pixels_per_point(d);}}
+            if preview_args.iter().any(|a|a=="--hide-eq"){settings.eq_visible=false;}
+            if preview_args.iter().any(|a|a=="--hide-playlist"){settings.pl_visible=false;}
+        }
 
         karaoke.mode=settings.karaoke_mode;karaoke.level=if settings.karaoke_level.is_finite(){settings.karaoke_level.clamp(0.,1.)}else{0.3};
         let sleep=sleep::SleepTimer{mode:sleep::Mode::Off,fade:settings.sleep_fade,fade_secs:settings.sleep_fade_secs.clamp(1.,120.),minutes:settings.sleep_minutes.clamp(1.,600.)};
         let shot=screenshot.is_some();let flag=|name:&str|shot&&preview_args.iter().any(|a|a==name);
         let (lyrics_open,sleep_open)=(flag("--show-lyrics"),flag("--show-sleep"));
-        let mut player=Self{private_run:screenshot.is_some()||verifying||checking,sleep,sleep_open,sleep_factor:1.,lyrics_open,tag_editor:None,restore:None,taskbar:None,taskbar_attempted:false,integration:checking.then(integration_check::Check::new),opened_at:None,last_mini:None,karaoke,karaoke_was_open:false,karaoke_ui_check:if screenshot.is_some()&&preview_args.iter().any(|a|a=="--karaoke-ui-check"){Some((0,Instant::now(),0.))}else if screenshot.is_some()&&preview_args.iter().any(|a|a=="--prepare-preview"){Some((10,Instant::now(),0.))}else{None},setup:karaoke_setup::Setup::default(),lyrics:lyrics::Lyrics::default(),karaoke_open:std::env::args().any(|a|a=="--show-karaoke"),storage_error,audio,settings,current,selected:current.or(Some(0)),loaded:restore.is_some(),scroll:0,menu:false,presets:std::env::args().any(|a|a=="--show-presets"),help:false,jump:std::env::args().any(|a|a=="--show-search"),query:String::new(),shade:false,on_top:false,remaining:false,visualizer:0,notice:"L: OPEN MUSIC  |  X: PLAY DEMO".into(),notice_at:Instant::now(),screenshot,frames:0,screenshot_requested:false,last_height:0.,last_scale:0.,last_spectrum:[0.;19],rng:1796392109,error_seen:String::new(),theme_editor:std::env::args().any(|a|a=="--show-theme-editor"),theme_preview:false,theme_draft:themes::Palette::from_theme(themes::THEMES[0]),visualizer_open:std::env::args().any(|a|a=="--show-visualizer"),radio_open:std::env::args().any(|a|a=="--show-radio"),station_name:String::new(),station_url:String::new(),listening_open:std::env::args().any(|a|a=="--show-listening"),preset_name:String::new(),preset_selected:String::new(),media:None,media_attempted:false,queue_open:std::env::args().any(|a|a=="--show-queue"),playlist_name:String::new(),drag_track:None,history_recorded:false,library_open:std::env::args().any(|a|a=="--show-library"),library_tab:0,library_query:String::new(),library_selected:None,pending_metadata, rescan_requested:false,scan:None,artwork:None,themes_open:std::env::args().any(|a|a=="--show-themes"),tray,quitting:false,hidden:false,verification:if verifying{Some((0,Instant::now(),0.))}else{None}};
+        let mut player=Self{private_run:screenshot.is_some()||verifying||checking,sleep,sleep_open,sleep_factor:1.,lyrics_open,tag_editor:None,restore:None,taskbar:None,taskbar_attempted:false,integration:checking.then(integration_check::Check::new),opened_at:None,last_mini:None,karaoke,karaoke_was_open:false,karaoke_ui_check:if screenshot.is_some()&&preview_args.iter().any(|a|a=="--karaoke-ui-check"){Some((0,Instant::now(),0.))}else if screenshot.is_some()&&preview_args.iter().any(|a|a=="--prepare-preview"){Some((10,Instant::now(),0.))}else{None},setup:karaoke_setup::Setup::default(),lyrics:lyrics::Lyrics::default(),karaoke_open:std::env::args().any(|a|a=="--show-karaoke"),storage_error,audio,settings,current,selected:current.or(Some(0)),loaded:restore.is_some(),scroll:0,menu:false,presets:std::env::args().any(|a|a=="--show-presets"),help:false,jump:std::env::args().any(|a|a=="--show-search"),jump_focus:true,query:String::new(),shade:false,on_top:false,remaining:false,visualizer:0,notice:"L: OPEN MUSIC  |  X: PLAY DEMO".into(),notice_at:Instant::now(),screenshot,frames:0,screenshot_requested:false,last_height:0.,last_scale:0.,last_spectrum:[0.;19],rng:1796392109,error_seen:String::new(),theme_editor:std::env::args().any(|a|a=="--show-theme-editor"),theme_preview:false,theme_draft:themes::Palette::from_theme(themes::THEMES[0]),visualizer_open:std::env::args().any(|a|a=="--show-visualizer"),radio_open:std::env::args().any(|a|a=="--show-radio"),station_name:String::new(),station_url:String::new(),listening_open:std::env::args().any(|a|a=="--show-listening"),preset_name:String::new(),preset_selected:String::new(),media:None,media_attempted:false,queue_open:std::env::args().any(|a|a=="--show-queue"),playlist_name:String::new(),drag_track:None,history_recorded:false,library_open:std::env::args().any(|a|a=="--show-library"),library_tab:0,library_query:String::new(),library_selected:None,pending_metadata, rescan_requested:false,scan:None,artwork:None,themes_open:std::env::args().any(|a|a=="--show-themes"),tray,quitting:false,hidden:false,verification:if verifying{Some((0,Instant::now(),0.))}else{None}};
         if flag("--show-menu"){player.menu=true;}
         if flag("--show-tags"){if let Some(path)=preview_args.iter().position(|a|a=="--show-tags").and_then(|i|preview_args.get(i+1)).map(PathBuf::from){player.open_tag_editor(path);}}
         if !open.is_empty(){player.opened_at=Some(Instant::now());player.import_files(open,true);}
@@ -497,7 +503,7 @@ impl Player {
             i18n::row(ui,|ui|{if text::button(ui,t("Add folder")).clicked(){self.open_folder();}if ui.add_enabled(self.scan.is_none(),egui::Button::new(t("Rescan folders"))).clicked(){self.start_scan();}if self.scan.is_some(){ui.spinner();text::label(ui,t("Scanning in background"));}});
             for folder in &self.settings.folders{text::label(ui,folder.display().to_string());}
             i18n::row(ui,|ui|{for(i,name)in ["Tracks","Artists","Albums","Genres"].iter().enumerate(){if text::selectable_label(ui,self.library_tab==i,t(name)).clicked(){self.library_tab=i;self.library_query.clear();}}});
-            let label=text::label(ui,t("Search library"));ui.text_edit_singleline(&mut self.library_query).labelled_by(label.id);
+            let label=text::label(ui,t("Search library"));native_edit::singleline(ui,"library-query","Search library",&mut self.library_query,280.).labelled_by(label.id);
             let query=self.library_query.to_lowercase();
             if self.library_tab>0{
                 let groups:std::collections::BTreeSet<String>=self.settings.library.iter().map(|e|match self.library_tab{1=>&e.artist,2=>&e.album,_=>&e.genre}).filter(|s|!s.is_empty()&&(query.is_empty()||s.to_lowercase().contains(&query))).cloned().collect();
@@ -707,7 +713,7 @@ impl Player {
         st.text(12.,y+87.,&status,LIGHT,0.65);
         if s.button(ui,"add",12.,y+97.,25.,13.,"ADD",false,"Add music to the current playlist").clicked(){self.choose_files(false);}
         if s.button(ui,"remove",39.,y+97.,25.,13.,"REM",false,"Remove selected track - Delete").clicked(){self.remove();}
-        if s.button(ui,"select",66.,y+97.,25.,13.,"SEL",false,"Find a track - J").clicked(){self.jump=true;self.query.clear();}
+        if s.button(ui,"select",66.,y+97.,25.,13.,"SEL",false,"Find a track - J").clicked(){self.jump=true;self.jump_focus=true;self.query.clear();}
         if s.button(ui,"clear",93.,y+97.,29.,13.,"CLEAR",false,"Clear the entire playlist and stop playback (keeps music files)").clicked(){self.clear_playlist();}
         for (j,kind) in [Icon::Previous,Icon::Play,Icon::Pause,Icon::Stop,Icon::Next].into_iter().enumerate(){
             if s.compact_transport(ui,&format!("pl-transport{j}"),126.+j as f32*16.,y+97.,kind,["Previous","Play","Pause","Stop","Next"][j]).clicked(){
@@ -777,7 +783,7 @@ impl Player {
         if self.jump {
             let mut open=true;let mut play=None;
             egui::Window::new(t("Jump to track")).id(Id::new("Jump to track")).open(&mut open).resizable(false).default_width(340.).show(ctx,|ui|i18n::body(ui,|ui|{
-                let r=ui.text_edit_singleline(&mut self.query);if !r.has_focus(){r.request_focus();}
+                let r=native_edit::singleline(ui,"jump-query","Jump to track",&mut self.query,280.);text::focus_once(&r,&mut self.jump_focus);
                 egui::ScrollArea::vertical().max_height(250.).show(ui,|ui|{for (i,t) in self.settings.tracks.iter().enumerate(){if t.title.to_lowercase().contains(&self.query.to_lowercase()){if text::selectable_label(ui,self.selected==Some(i),format!("{}. {}",i+1,t.title)).double_clicked(){play=Some(i);} }}});
                 if text::button(ui,t("Play selected match")).clicked() || ui.input(|i|i.key_pressed(egui::Key::Enter)){play=self.settings.tracks.iter().position(|t|t.title.to_lowercase().contains(&self.query.to_lowercase()));}
             }));if !open{self.jump=false;}if let Some(i)=play{self.play(i);self.jump=false;}
@@ -863,7 +869,7 @@ impl Player {
             if i.key_pressed(egui::Key::ArrowRight){self.audio.send(Command::Seek((state.position+5.).min(state.duration)));}
             let dv=if i.key_pressed(egui::Key::ArrowUp){0.05}else if i.key_pressed(egui::Key::ArrowDown){-0.05}else{0.};
             if dv!=0.{self.settings.volume=(self.settings.volume+dv).clamp(0.,1.);self.audio.shared.lock().unwrap().volume=self.settings.volume;}
-            if i.key_pressed(egui::Key::J){self.jump=true;self.query.clear();}
+            if i.key_pressed(egui::Key::J){self.jump=true;self.jump_focus=true;self.query.clear();}
             if i.key_pressed(egui::Key::Delete){self.remove();}
             if i.modifiers.ctrl&&i.key_pressed(egui::Key::S){self.save_playlist();}
             if i.modifiers.alt&&i.key_pressed(egui::Key::G){self.settings.eq_visible=!self.settings.eq_visible;}
@@ -999,6 +1005,8 @@ fn single_instance()->(Option<windows::Win32::Foundation::HANDLE>,bool){unsafe{
     (handle,existed)
 }}
 fn main()->eframe::Result<()>{
+    let probe:Vec<String>=std::env::args().collect();
+    if let Some(i)=probe.iter().position(|a|a=="--native-text-check"){native_edit::check(Path::new(probe.get(i+1).expect("PNG path required")));return Ok(());}
     let args:Vec<String>=std::env::args().collect();
     if args.iter().any(|a|a=="--karaoke-check"){
         if let Err(e)=karaoke_check::run(&args){let _=std::fs::write(app_dir().join("karaoke-check-failure.txt"),e);std::process::exit(1);}return Ok(());

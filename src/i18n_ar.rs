@@ -1,6 +1,8 @@
 //! Arabic interface text, in normal (logical) Arabic. `i18n` joins and orders it for display.
 //! Keys are the exact English text used in the code.
 pub const AR: &[(&str, &str)] = &[
+    ("Edit text…", "تحرير النص…"),
+    ("Apply", "تطبيق"),
     // Player menu
     ("Open music files…", "فتح ملفات موسيقى…"),
     ("Add a music folder…", "إضافة مجلد موسيقى…"),

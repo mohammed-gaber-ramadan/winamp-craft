@@ -286,8 +286,8 @@ impl Player {
             ui.add_enabled_ui(!busy, |ui| {
                 // Label then box; in Arabic the row runs right to left, label on the right.
                 for (label, value, width) in [("Title", &mut ed.fields.title, 280.), ("Artist", &mut ed.fields.artist, 280.), ("Album", &mut ed.fields.album, 280.), ("Track number", &mut ed.track_text, 60.)] {
-                    i18n::row(ui, |ui| { ui.add_sized([96., 20.], egui::Label::new(t(label))); ui.add(egui::TextEdit::singleline(value).desired_width(width)); });
-                    // Text boxes can't join Arabic letters while typing; show how it will read.
+                    i18n::row(ui, |ui| { ui.add_sized([96., 20.], egui::Label::new(t(label))); native_edit::singleline(ui, label, label, value, width); });
+                    // The native editor joins letters while editing; this line also previews the draft.
                     if text::needs_shaping(value) { i18n::row(ui, |ui| { ui.add_space(104.); text::label(ui, value.as_str()); }); }
                 }
                 ui.separator();
