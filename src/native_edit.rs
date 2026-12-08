@@ -10,11 +10,13 @@ thread_local! { static JOBS: RefCell<HashMap<Id, mpsc::Receiver<EditResult>>> = 
 pub fn singleline(ui: &mut egui::Ui, key: impl std::hash::Hash, label: &str, value: &mut String, width: f32) -> Response {
     let id = ui.make_persistent_id(key);
     let mut changed = false;
+    let mut finished = false;
     let mut error = None;
     let pending = JOBS.with(|jobs| {
         let mut jobs = jobs.borrow_mut();
         if let Some(result) = jobs.get(&id).and_then(|rx| rx.try_recv().ok()) {
             jobs.remove(&id);
+            finished = true;
             match result { Ok(Some(text)) => { changed = *value != text; *value = text; }, Ok(None) => {}, Err(e) => error = Some(e) }
         }
         jobs.contains_key(&id)
@@ -54,6 +56,7 @@ pub fn singleline(ui: &mut egui::Ui, key: impl std::hash::Hash, label: &str, val
         });
     }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, ui.is_enabled(), crate::i18n::plain(label)));
+    if finished { response.request_focus(); }
     if changed { response.mark_changed(); }
     if let Some(error) = error { crate::text::label(ui, error); }
     response

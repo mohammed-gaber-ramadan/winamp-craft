@@ -785,7 +785,7 @@ impl Player {
             egui::Window::new(t("Jump to track")).id(Id::new("Jump to track")).open(&mut open).resizable(false).default_width(340.).show(ctx,|ui|i18n::body(ui,|ui|{
                 let r=native_edit::singleline(ui,"jump-query","Jump to track",&mut self.query,280.);text::focus_once(&r,&mut self.jump_focus);
                 egui::ScrollArea::vertical().max_height(250.).show(ui,|ui|{for (i,t) in self.settings.tracks.iter().enumerate(){if t.title.to_lowercase().contains(&self.query.to_lowercase()){if text::selectable_label(ui,self.selected==Some(i),format!("{}. {}",i+1,t.title)).double_clicked(){play=Some(i);} }}});
-                if text::button(ui,t("Play selected match")).clicked() || ui.input(|i|i.key_pressed(egui::Key::Enter)){play=self.settings.tracks.iter().position(|t|t.title.to_lowercase().contains(&self.query.to_lowercase()));}
+                if text::button(ui,t("Play selected match")).clicked() || (!r.clicked() && ui.input(|i|i.key_pressed(egui::Key::Enter))){play=self.settings.tracks.iter().position(|t|t.title.to_lowercase().contains(&self.query.to_lowercase()));}
             }));if !open{self.jump=false;}if let Some(i)=play{self.play(i);self.jump=false;}
         }
         if self.help {
