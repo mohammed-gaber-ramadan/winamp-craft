@@ -1,5 +1,11 @@
 # Winamp Craft 0.5.1
 
+[![Download for Windows](https://img.shields.io/badge/Download%20for%20Windows-0969DA?style=for-the-badge&logo=github&logoColor=white)](https://github.com/mohammed-gaber-ramadan/winamp-craft/releases/latest)
+
+Choose the **Windows installer** or the **portable ZIP** under **Assets** on the latest release page.
+
+[تحميل أحدث إصدار لنظام Windows](https://github.com/mohammed-gaber-ramadan/winamp-craft/releases/latest) · اختر المُثبّت أو ملف ZIP المحمول من قسم **Assets**.
+
 Contributors and AI agents must follow the [development governance workflow](GOVERNANCE.md) for every change.
 
 A native Windows player for local music, with original demo audio, vector artwork, themes and visualizers. This is independent software and is not affiliated with Winamp.
