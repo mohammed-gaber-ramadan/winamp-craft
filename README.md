@@ -1,5 +1,7 @@
 # Winamp Craft 0.5.0
 
+Contributors and AI agents must follow the [development governance workflow](GOVERNANCE.md) for every change.
+
 A native Windows player for local music, with original demo audio, vector artwork, themes and visualizers. This is independent software and is not affiliated with Winamp.
 
 Run **Winamp Craft.exe**. Open the lightning menu for **Music library**, **Queue and saved playlists**, **Listening quality**, **Theme editor**, **Visualizer**, **Internet radio**, and **Audio output**. The classic player, ten built-in palettes and eighteen built-in EQ presets remain available.
