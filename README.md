@@ -1,4 +1,4 @@
-# Winamp Craft 0.5.0
+# Winamp Craft 0.5.1
 
 Contributors and AI agents must follow the [development governance workflow](GOVERNANCE.md) for every change.
 
@@ -57,7 +57,7 @@ Browse **Artists**, **Albums**, **Genres**, or **Folders**, and search title, ar
 
 In **Queue and saved playlists**, **Import playlist** previews M3U/M3U8 and PLS files, preserving order, Unicode and intentional duplicates. Resolved, missing and unsupported counts are shown. Choose or type an old folder prefix and a new location, preview verified paths, then apply repairs to the draft. **Locate file** lets you choose among ambiguous copies. Known library fingerprints must match; unknown entries are checked for a supported existing file. Nothing moves or deletes media. Cancel discards the entire draft. Saving requires a name and explicit replacement permission for a collision, keeps missing entries for later repair, and leaves playback intact. Saved playlists have explicit **Play**, **Queue**, and **Repair** actions. Existing Open/ADD behavior and M3U export remain available.
 
-The Classic face is unchanged. The owner authorized merging to main and preparing v0.5.0 on 2026-12-08. Packages are prepared locally; publication and remaining manual acceptance are pending. See [release preparation](docs/v0.5.0-release.md) and [candidate evidence](docs/v0.5.0-candidate.md) for verification and outstanding Windows/library acceptance.
+This library update shipped in [v0.5.0](https://github.com/mohammed-gaber-ramadan/winamp-craft/releases/tag/v0.5.0). See [candidate evidence](docs/v0.5.0-candidate.md) for verification and outstanding Windows and library acceptance.
 
 ## v0.4.2 reliability changes carried forward
 
@@ -88,7 +88,9 @@ Use --offline after dependencies are cached. The setup EXE opens a step-by-step 
 
 packaging/check.ps1 tests the payload in target/install-check without changing the real Start menu or registry. A separate clean Windows machine must verify setup launch, real registration, uninstall, Windows policy/signing prompts, codec availability, system playback controls, actual tray clicks, device removal and Narrator. Do not treat the isolated payload check as a completed clean-machine acceptance test.
 
-GitHub Actions runs Windows builds, regression tests and packaging. A version tag matching Cargo.toml prepares an unpublished draft release with the text in RELEASE_NOTES.md. v0.4.1 is published at commit b4d2c82 (the publication record supersedes older handoffs). v0.5.0 includes the v0.4.2 reliability fixes and is prepared locally under the owner's merge instruction. Manual acceptance and public publication remain pending. See [release preparation](docs/v0.5.0-release.md) for the current package record.
+GitHub Actions runs Windows builds, regression tests and packaging. A version tag matching Cargo.toml prepares an unpublished draft release with the text in [RELEASE_NOTES.md](RELEASE_NOTES.md). v0.5.1 documents the development workflow for future changes. [Development governance](GOVERNANCE.md)
+
+يوثّق الإصدار 0.5.1 آلية تطوير الإصدارات القادمة. يمكن تنزيل المُثبّت أو النسخة المحمولة من صفحة الإصدارات على GitHub. [ملاحظات الإصدار](RELEASE_NOTES.md)
 
 Diagnostic modes (never change user settings):
 
