@@ -12,6 +12,20 @@ A native Windows player for local music, with original demo audio, vector artwor
 
 Run **Winamp Craft.exe**. Open the lightning menu for **Music library**, **Queue and saved playlists**, **Listening quality**, **Theme editor**, **Visualizer**, **Internet radio**, and **Audio output**. The classic player, ten built-in palettes and eighteen built-in EQ presets remain available.
 
+## Screenshots
+
+**Classic player, equalizer and playlist**
+
+![Winamp Craft classic player with equalizer and playlist](docs/screenshots/classic.png)
+
+**Mini player**
+
+![Winamp Craft mini player](docs/screenshots/mini.png)
+
+**Themes**
+
+![Winamp Craft theme selection](docs/screenshots/themes.png)
+
 ## Playback and collections
 
 Local audio decodes incrementally into bounded queues. Playback starts before the complete file is decoded; seeking starts a new reader at the requested timestamp. Stop, pause, resume and track changes preserve EQ, balance, volume, live spectrum and waveform processing. The last track and position are restored paused by default. Enable **Start restored track automatically** only if desired.
